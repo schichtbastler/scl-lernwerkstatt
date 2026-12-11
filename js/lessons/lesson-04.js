@@ -13,7 +13,7 @@ export const lesson04 = {
       <li><strong>XOR</strong> = Entweder-Oder (genau einer der beiden ist TRUE).</li>
     </ul>
     <div class="kop-box">
-      <strong>Selbsthaltung in KOP (Stopp als Öffner verdrahtet = TRUE im Ruhezustand):</strong>
+      <strong>Selbsthaltung in KOP / FUP (Stopp als Öffner verdrahtet = TRUE im Ruhezustand):</strong>
       ${renderKopSvg('latch', { in1: '#start', in2: '#statMotor', stop: '#stopp', out: '#motor' })}
     </div>
     <strong>Genau dieselbe Selbsthaltung in SCL (Klammern nicht vergessen!):</strong>

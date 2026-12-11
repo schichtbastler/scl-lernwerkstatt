@@ -47,22 +47,55 @@ export function renderSimulationPanel(container, varDefs, inputState, onInputCha
             onInputChange(v.name, inputState[v.name]);
           });
         } else {
-          const press = () => {
-            inputState[v.name] = !isNc;
+          // Tastende Eingänge: gedrückt halten ODER mit "Halten" einrasten,
+          // damit mehrere Taster gleichzeitig betätigt werden können (z. B. UND-Verknüpfung).
+          let latched = false;
+          let holdBtn = null;
+          const setPressed = (pressed) => {
+            const val = pressed ? !isNc : isNc;
+            if (Boolean(inputState[v.name]) === val) { updateBtn(); return; }
+            inputState[v.name] = val;
             updateBtn();
-            onInputChange(v.name, inputState[v.name]);
+            onInputChange(v.name, val);
+          };
+          const press = (e) => {
+            if (latched) return;
+            if (e && e.pointerId !== undefined && btn.setPointerCapture) {
+              try { btn.setPointerCapture(e.pointerId); } catch (_) { /* ignorieren */ }
+            }
+            setPressed(true);
           };
           const release = () => {
-            inputState[v.name] = isNc;
-            updateBtn();
-            onInputChange(v.name, inputState[v.name]);
+            if (latched) return;
+            setPressed(false);
           };
+          btn.style.touchAction = 'none';
           btn.addEventListener('pointerdown', press);
           btn.addEventListener('pointerup', release);
-          btn.addEventListener('pointerleave', release);
+          btn.addEventListener('pointercancel', release);
+          btn.addEventListener('lostpointercapture', release);
+          btn.addEventListener('contextmenu', (e) => e.preventDefault());
+
+          holdBtn = document.createElement('button');
+          holdBtn.type = 'button';
+          holdBtn.className = 'sim-hold';
+          holdBtn.title = 'Einrasten: bleibt betätigt, bis du nochmal tippst – so kannst du mehrere Taster gleichzeitig drücken';
+          const updateHold = () => {
+            holdBtn.textContent = latched ? '🔒 Gehalten' : '🔓 Halten';
+            holdBtn.setAttribute('aria-pressed', latched ? 'true' : 'false');
+            holdBtn.classList.toggle('active', latched);
+          };
+          holdBtn.addEventListener('click', () => {
+            latched = !latched;
+            setPressed(latched);
+            updateHold();
+          });
+          updateHold();
+          card.__holdBtn = holdBtn;
         }
         updateBtn();
         card.appendChild(btn);
+        if (card.__holdBtn) { card.appendChild(card.__holdBtn); delete card.__holdBtn; }
       } else if (v.ui === 'slider') {
         const wrap = document.createElement('div');
         wrap.className = 'slider-wrap';

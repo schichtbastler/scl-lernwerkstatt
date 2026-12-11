@@ -231,9 +231,9 @@ export const SNIPPET_GROUPS = [
       },
       {
         id: 'op-mod',
-        label: 'MOD',
+        label: 'MOD (Rest)',
         insert: 'MOD _teiler_',
-        tooltip: 'Liefert den Rest einer Ganzzahl-Division (z. B. 14 MOD 6 = 2).',
+        tooltip: 'MOD = Modulo: liefert den Rest beim Teilen (z. B. 14 MOD 6 = 2, weil 14 : 6 = 2 Rest 2).',
         kop: 'Mathe-Box MOD in KOP/FUP.'
       }
     ]

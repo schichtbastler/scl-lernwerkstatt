@@ -445,7 +445,7 @@ test('TIA-SCL-Export: Lektion 13-1 (FC), 13-3 (FB + InstanceDB) und 16-2 (REGION
 
 test('Lektion 15 (Fehlersuche): Fehlerhafte Startcodes bestehen die Tests absichtlich NICHT', () => {
   const lesson15 = LESSONS.find((l) => l.id === 15);
-  assert.ok(lesson15 && lesson15.tasks.length === 3);
+  assert.ok(lesson15 && lesson15.tasks.length >= 3);
   for (const task of lesson15.tasks) {
     const res = runTaskTests(task, task.starterCode);
     assert.equal(
@@ -1110,4 +1110,29 @@ test('Snippets (Update 13): Alle 40 Klick-Felder übersetzen fehlerfrei (inkl. 0
     }
   }
   assert.ok(totalCount >= 40, `Erwartet wurden mind. 40 Snippets, gefunden: ${totalCount}`);
+});
+test('Bool mit 1/0 wie im TIA Portal (Zuweisung, Vergleich, Timer-Eingang)', () => {
+  const vars = [
+    { section: 'Input', name: 'a', type: 'Bool' },
+    { section: 'Static', name: 'instT', type: 'TON' },
+    { section: 'Output', name: 'q1', type: 'Bool' },
+    { section: 'Output', name: 'q0', type: 'Bool' },
+    { section: 'Output', name: 'qCmp', type: 'Bool' },
+    { section: 'Output', name: 'qNe', type: 'Bool' },
+    { section: 'Output', name: 'qT', type: 'Bool' }
+  ];
+  const plc = new SclPlc(vars, '#q1 := 1;\n#q0 := 0;\n#qCmp := #a = 1;\n#qNe := #a <> 0;\n#instT(IN := 1, PT := T#200ms);\n#qT := #instT.Q;');
+  plc.setInput('a', true);
+  plc.step(100);
+  assert.equal(plc.getValue('q1'), true);
+  assert.equal(plc.getValue('q0'), false);
+  assert.equal(plc.getValue('qCmp'), true);
+  assert.equal(plc.getValue('qNe'), true);
+  plc.setInput('a', false);
+  plc.step(100); plc.step(100);
+  assert.equal(plc.getValue('qCmp'), false);
+  assert.equal(plc.getValue('qNe'), false);
+  assert.equal(plc.getValue('qT'), true);
+  // Andere Zahlen bleiben für Bool verboten (wie im TIA Portal)
+  assert.throws(() => new SclPlc(vars, '#q1 := 2;'), /Typ Bool/);
 });

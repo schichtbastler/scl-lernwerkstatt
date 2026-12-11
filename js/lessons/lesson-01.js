@@ -14,7 +14,7 @@ export const lesson01 = {
     </ul>
     <div class="msg-box msg-warn"><strong>Merke:</strong> Links von <code>:=</code> steht das <strong>Ziel</strong> (die „Spule“), rechts die <strong>Quelle</strong> (die „Kontakte“). <code>#lampe := #taster;</code> ist richtig – <code>#taster := #lampe;</code> würde den Taster überschreiben.</div>
     <div class="kop-box">
-      <strong>So sieht es in KOP aus:</strong>
+      <strong>So sieht es in KOP / FUP aus:</strong>
       ${renderKopSvg('simple', { in1: '#taster', out: '#lampe' })}
     </div>
     <strong>So schreibt man es in SCL:</strong>

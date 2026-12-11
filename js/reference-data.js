@@ -23,7 +23,7 @@ export const REFERENCE_ENTRIES = [
   {
     cmd: 'Datentypen: Bool, Int, DInt, Real, Time',
     cat: 'Grundlagen',
-    desc: 'Bool (TRUE/FALSE), Int (Ganzzahl -32768..32767), DInt (große Ganzzahl), Real (Kommazahl mit Punkt, z. B. 2.5), Time (Zeitdauer in ms).',
+    desc: 'Bool (TRUE/FALSE – wie im TIA Portal gehen auch 1/0), Int (Ganzzahl -32768..32767), DInt (große Ganzzahl), Real (Kommazahl mit Punkt, z. B. 2.5), Time (Zeitdauer in ms).',
     kop: 'Genau dieselben Datentypen wie in der Schnittstelle eines KOP- oder FUP-Bausteins.',
     ex: '#statEin := TRUE;\n#tempStueck := 12;\n#tempGewicht := 2.5;'
   },
@@ -58,7 +58,7 @@ export const REFERENCE_ENTRIES = [
   {
     cmd: 'Rechnen: +  -  *  /  MOD',
     cat: 'Rechnen',
-    desc: 'Grundrechenarten und Modulo (Rest einer Ganzzahl-Division). Falle: Int / Int schneidet Nachkommastellen ab (7 / 2 = 3).',
+    desc: 'Grundrechenarten und MOD = Modulo: der Rest beim Teilen von Ganzzahlen (14 MOD 6 = 2, weil 14 : 6 = 2 Rest 2). Typisch: #zaehler MOD 3 = 0 → jedes 3. Teil. Falle: Int / Int schneidet Nachkommastellen ab (7 / 2 = 3).',
     kop: 'Entspricht den Mathe-Boxen ADD, SUB, MUL, DIV und MOD in KOP/FUP.',
     ex: '#volleKisten := #teile / #PRO_KISTE;\n#restTeile := #teile MOD #PRO_KISTE;'
   },

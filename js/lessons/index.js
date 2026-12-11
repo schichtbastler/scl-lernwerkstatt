@@ -14,8 +14,11 @@ import { lesson13 } from './lesson-13.js';
 import { lesson14 } from './lesson-14.js';
 import { lesson15 } from './lesson-15.js';
 import { lesson16 } from './lesson-16.js';
+import { lesson17 } from './lesson-17.js';
+import { KOMBI_A } from './kombi-a.js';
+import { KOMBI_B } from './kombi-b.js';
 
-export const LESSONS = [
+const ALL_LESSONS = [
   lesson01,
   lesson02,
   lesson03,
@@ -31,5 +34,15 @@ export const LESSONS = [
   lesson13,
   lesson14,
   lesson15,
-  lesson16
+  lesson16,
+  lesson17
 ];
+
+for (const l of ALL_LESSONS) {
+  for (const map of [KOMBI_A, KOMBI_B]) {
+    const extra = map[l.id];
+    if (extra && l.tasks) l.tasks.push(...extra);
+  }
+}
+
+export const LESSONS = ALL_LESSONS;

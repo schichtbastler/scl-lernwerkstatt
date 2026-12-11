@@ -96,7 +96,7 @@ export const lesson12 = {
       hint1: 'Nutze exakt die 4 Blöcke aus Teilprojekt 2: 1. #instZaehler, 2. #statFreigabe, 3. #instNachlauf, 4. Ausgänge zuweisen.',
       hint2: '#instZaehler(CU := #lichtschranke, R := #quittieren, PV := #KISTE_MAX);\n#statFreigabe := (#start OR #statFreigabe) AND #stopp AND NOT #instZaehler.Q;\n#instNachlauf(IN := #statFreigabe, PT := T#2s);\n#foerderband := #instNachlauf.Q;\n#teileAnzahl := #instZaehler.CV;\n#lampeVoll := #instZaehler.Q;',
       solution: `// 1. Teilezähler (CTU) bis KISTE_MAX (5 Teile)\n#instZaehler(CU := #lichtschranke, R := #quittieren, PV := #KISTE_MAX);\n\n// 2. Automatik-Freigabe mit Selbsthaltung, Öffner-Stopp und Kiste-voll-Sperre\n#statFreigabe := (#start OR #statFreigabe) AND #stopp AND NOT #instZaehler.Q;\n\n// 3. Förderband-Nachlauf von 2 Sekunden (TOF)\n#instNachlauf(IN := #statFreigabe, PT := T#2s);\n\n// 4. Ausgänge einmalig am Bausteinende beschreiben\n#foerderband := #instNachlauf.Q;\n#teileAnzahl := #instZaehler.CV;\n#lampeVoll := #instZaehler.Q;`,
-      praise: 'HERZLICHEN GLÜCKWUNSCH! Du hast alle 12 Lektionen der SCL Lernwerkstatt gemeistert und programmierst jetzt selbstständig sauberen Siemens-SCL-Code!',
+      praise: 'HERZLICHEN GLÜCKWUNSCH! Du hast das Abschlussprojekt gemeistert und programmierst jetzt selbstständig sauberen Siemens-SCL-Code!',
       tests: [
         {
           desc: 'Start → 5 Teile zählen → Kiste voll, Nachlauf 2 s, danach Band AUS, Quittieren → 0',

@@ -47,8 +47,8 @@ END_FOR;</div>
       ],
       starterCode: `#statSchichten[1] := #schicht1;\n#statSchichten[2] := #schicht2;\n#statSchichten[3] := #schicht3;\n\n// Summiere #statSchichten[1..3] mit einer FOR-Schleife in #tempSumme:\n\n#gesamtStueck := #tempSumme;`,
       hint1: 'Laufe mit FOR #tempI := 1 TO 3 DO und addiere jeweils #tempSumme := #tempSumme + #statSchichten[#tempI];',
-      hint2: 'FOR #tempI := 1 TO 3 DO\n  #tempSumme := #tempSumme + #statSchichten[#tempI];\nEND_FOR;',
-      solution: `#statSchichten[1] := #schicht1;\n#statSchichten[2] := #schicht2;\n#statSchichten[3] := #schicht3;\n\n// Summe über alle 3 Schichten bilden\nFOR #tempI := 1 TO 3 DO\n  #tempSumme := #tempSumme + #statSchichten[#tempI];\nEND_FOR;\n#gesamtStueck := #tempSumme;`,
+      hint2: '#tempSumme := 0;\nFOR #tempI := 1 TO 3 DO\n  #tempSumme := #tempSumme + #statSchichten[#tempI];\nEND_FOR;',
+      solution: `#statSchichten[1] := #schicht1;\n#statSchichten[2] := #schicht2;\n#statSchichten[3] := #schicht3;\n\n// Summe über alle 3 Schichten bilden (Temp-Variable zuerst auf 0 setzen!)\n#tempSumme := 0;\nFOR #tempI := 1 TO 3 DO\n  #tempSumme := #tempSumme + #statSchichten[#tempI];\nEND_FOR;\n#gesamtStueck := #tempSumme;`,
       praise: 'Sehr gut! Da #tempSumme eine Temp-Variable ist, startet sie in jedem Zyklus sauber bei 0.',
       tests: [
         { desc: '10 + 20 + 30 = 60', steps: [{ inputs: { schicht1: 10, schicht2: 20, schicht3: 30 }, cycles: 1, expect: { gesamtStueck: 60 } }] },

@@ -110,7 +110,7 @@ export const lesson16 = {
       hint1: 'Rufe beide CTU-Zähler bedingungslos mit PV := #MAX_BOXES auf und addiere .CV für #totalCount.',
       hint2: '#instCountLeft(CU := #atLeftExit, R := #reset, PV := #MAX_BOXES);\n#instCountRight(CU := #atRightExit, R := #reset, PV := #MAX_BOXES);\n#countLeft := #instCountLeft.CV;\n#countRight := #instCountRight.CV;\n#totalCount := #instCountLeft.CV + #instCountRight.CV;\n#fullLamp := #instCountLeft.Q OR #instCountRight.Q;',
       solution: `// Zähler für linke und rechte Ausschleusung bedingungslos aufrufen\n#instCountLeft(CU := #atLeftExit, R := #reset, PV := #MAX_BOXES);\n#instCountRight(CU := #atRightExit, R := #reset, PV := #MAX_BOXES);\n\n// Zählwerte, Gesamtsumme und Voll-Melder ausgeben\n#countLeft := #instCountLeft.CV;\n#countRight := #instCountRight.CV;\n#totalCount := #instCountLeft.CV + #instCountRight.CV;\n#fullLamp := #instCountLeft.Q OR #instCountRight.Q;`,
-      praise: 'Hervorragend! Du hast jetzt alle 16 Lektionen gemeistert und kannst deine Bausteine direkt als .scl ins TIA Portal und Factory I/O übernehmen!',
+      praise: 'Hervorragend! Du kannst deine Bausteine jetzt direkt als .scl ins TIA Portal und Factory I/O übernehmen. Weiter geht es mit der Kombi-Aufgabe 16.4 und danach mit den Praxisprojekten in Lektion 17!',
       tests: [
         {
           desc: '2 Kisten links + 1 Kiste rechts → totalCount = 3, bei 5 links → fullLamp = TRUE, Reset → 0',

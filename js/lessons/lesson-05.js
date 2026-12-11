@@ -6,9 +6,17 @@ export const lesson05 = {
     <p>In SCL rechnest und vergleichst du direkt in einer Zeile – viel kompakter als mit vielen KOP-Bausteinen:</p>
     <ul>
       <li><strong>Vergleiche:</strong> <code>=</code> (gleich), <code>&lt;&gt;</code> (ungleich), <code>&lt;</code>, <code>&gt;</code>, <code>&lt;=</code>, <code>&gt;=</code>. Ergebnis ist immer ein <code>Bool</code> (TRUE/FALSE).</li>
-      <li><strong>Rechnen:</strong> <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code> und <code>MOD</code> (Rest einer Division, z. B. <code>10 MOD 3 = 1</code>).</li>
+      <li><strong>Rechnen:</strong> <code>+</code> (plus), <code>-</code> (minus), <code>*</code> (mal), <code>/</code> (geteilt) und <code>MOD</code> (<strong>Modulo</strong> = Rest einer Ganzzahl-Division, siehe Kasten unten).</li>
       <li><strong>Wichtige Falle (Ganzzahl-Division):</strong> Wenn beide Zahlen <code>Int</code> sind, schneidet die SPS die Nachkommastelle einfach ab! <code>7 / 2</code> ergibt <code>3</code> (nicht 3.5). Für ein genaues Ergebnis zuerst mit <code>INT_TO_REAL</code> umwandeln.</li>
     </ul>
+    <div class="msg-box msg-ok">
+      <strong>MOD = Modulo (der Rest beim Teilen)</strong><br>
+      Erinnerst du dich an das schriftliche Teilen aus der Schule? „14 geteilt durch 6 = 2, <em>Rest 2</em>“. Genau diesen Rest liefert <code>MOD</code>:<br>
+      <code>14 / 6 = 2</code> → 2 volle Kisten &nbsp;|&nbsp; <code>14 MOD 6 = 2</code> → 2 Teile bleiben übrig<br>
+      Weitere Beispiele: <code>10 MOD 3 = 1</code>, <code>12 MOD 4 = 0</code> (geht glatt auf), <code>5 MOD 7 = 5</code> (passt nicht einmal rein).<br>
+      <strong>Typisch in der Praxis:</strong> <code>#zaehler MOD 3 = 0</code> → jedes 3. Teil ausschleusen &nbsp;·&nbsp; <code>#zahl MOD 2 = 0</code> → Zahl ist gerade.<br>
+      In KOP/FUP heißt dieselbe Box ebenfalls <strong>MOD</strong>. MOD funktioniert nur mit Ganzzahlen (Int, DInt).
+    </div>
     <div class="code-sample">// Warnlampe ab 80 % Füllstand einschalten
 #warnungVoll := #fuellstand &gt;= #GRENZE_VOLL;
 #tankAnzeige := #fuellstand;</div>
@@ -45,7 +53,7 @@ export const lesson05 = {
         { section: 'Output', name: 'restTeile', type: 'Int', ui: 'display' }
       ],
       starterCode: `#volleKisten := #teileGesamt / #PRO_KISTE;\n#restTeile := `,
-      hint1: 'Den Rest einer Ganzzahl-Division liefert der Operator MOD.',
+      hint1: 'MOD heißt Modulo und liefert den Rest beim Teilen – wie „14 geteilt durch 6 = 2 Rest 2“ in der Schule. Die vollen Kisten liefert die normale Division /.',
       hint2: 'Schreibe: #restTeile := #teileGesamt MOD #PRO_KISTE;',
       solution: `// Ganzzahl-Division liefert nur die kompletten Kisten\n#volleKisten := #teileGesamt / #PRO_KISTE;\n// MOD liefert die restlichen Einzelteile\n#restTeile := #teileGesamt MOD #PRO_KISTE;`,
       praise: 'Stark! Genau für solche Aufgaben (Kisten, Paletten, Taktung) sind Ganzzahl-Division und MOD Gold wert.',

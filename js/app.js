@@ -19,7 +19,7 @@ import {
   DEFAULT_PLAYGROUND_CODE
 } from './storage.js';
 
-const APP_VERSION = '15';
+const APP_VERSION = '23';
 const root = document.getElementById('appRoot');
 let state = loadState();
 if (!state.checklists) state.checklists = {};
@@ -394,11 +394,20 @@ function showLesson(lessonId, taskIndex = 0) {
   const nextStep = findNextStep(LESSONS, lesson.id, safeIdx);
   const savedCode = state.code[task.id] ?? task.starterCode;
   const taskBlocks = task.blocks || {};
+  const activeLessons = LESSONS.filter((l) => !l.locked);
+  const lessonPos = activeLessons.findIndex((l) => l.id === lesson.id);
+  const prevLesson = lessonPos > 0 ? activeLessons[lessonPos - 1] : null;
+  const nextLesson = lessonPos >= 0 && lessonPos + 1 < activeLessons.length ? activeLessons[lessonPos + 1] : null;
+  const lessonDone = () => lesson.tasks.every((t) => state.completed[t.id]);
 
   root.innerHTML = `
-    <div style="margin-bottom:12px;">
+    <div class="lesson-nav">
       <button id="btnBack">← Zur Übersicht</button>
-      <strong style="margin-left:12px;">Lektion ${lesson.id}: ${escapeHtml(lesson.title)}</strong>
+      <strong class="lesson-nav-title">Lektion ${lesson.id}: ${escapeHtml(lesson.title)}</strong>
+      <span class="lesson-nav-steps">
+        ${prevLesson ? `<button id="btnPrevLesson" title="${escapeHtml(prevLesson.title)}">← Lektion ${prevLesson.id}</button>` : ''}
+        ${nextLesson ? `<button id="btnNextLesson" class="${lessonDone() ? 'btn-primary' : ''}" title="${escapeHtml(nextLesson.title)}">Nächstes Kapitel: Lektion ${nextLesson.id} →</button>` : ''}
+      </span>
     </div>
     <div class="workspace">
       <section class="panel">
@@ -451,6 +460,10 @@ function showLesson(lessonId, taskIndex = 0) {
   `;
 
   document.getElementById('btnBack').onclick = () => showHome();
+  const btnPrevLesson = document.getElementById('btnPrevLesson');
+  if (btnPrevLesson) btnPrevLesson.onclick = () => showLesson(prevLesson.id, 0);
+  const btnNextLesson = document.getElementById('btnNextLesson');
+  if (btnNextLesson) btnNextLesson.onclick = () => showLesson(nextLesson.id, 0);
   root.querySelectorAll('.tab-btn').forEach((b) => {
     b.onclick = () => showLesson(lesson.id, Number(b.dataset.idx));
   });
@@ -588,8 +601,12 @@ function showLesson(lessonId, taskIndex = 0) {
       saveState(state);
       const activeTab = root.querySelector(`.tab-btn[data-idx="${safeIdx}"]`);
       if (activeTab) activeTab.textContent = `✓ Aufgabe ${taskNum}`;
+      if (btnNextLesson && lessonDone()) btnNextLesson.classList.add('btn-primary');
+      const chapterBtnHtml = nextLesson && (!nextStep || nextStep.lessonId === lesson.id)
+        ? `<button id="btnNextChapter">Nächstes Kapitel: Lektion ${nextLesson.id} →</button>`
+        : '';
       const nextBtnHtml = nextStep
-        ? `<div class="toolbar"><button class="btn-primary" id="btnNextStep">${escapeHtml(nextStep.label)}</button></div>`
+        ? `<div class="toolbar"><button class="btn-primary" id="btnNextStep">${escapeHtml(nextStep.label)}</button>${chapterBtnHtml}</div>`
         : `<div class="toolbar"><button class="btn-primary" id="btnNextStep">Letzte Aufgabe geschafft! Zur Übersicht</button></div>`;
       statusArea.innerHTML =
         `<div class="msg-box msg-ok"><strong>Aufgabe ${escapeHtml(taskNum)}: Alle Tests bestanden!</strong><br>${escapeHtml(task.praise)}</div>` +
@@ -598,6 +615,11 @@ function showLesson(lessonId, taskIndex = 0) {
       const nextBtn = document.getElementById('btnNextStep');
       if (nextBtn) {
         nextBtn.onclick = () => (nextStep ? showLesson(nextStep.lessonId, nextStep.taskIndex) : showHome());
+      }
+      const chapterBtn = document.getElementById('btnNextChapter');
+      if (chapterBtn) chapterBtn.onclick = () => showLesson(nextLesson.id, 0);
+      if (typeof statusArea.scrollIntoView === 'function') {
+        statusArea.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
     } else {
       const firstErr = results.find((r) => !r.ok && r.line) || results.find((r) => !r.ok);

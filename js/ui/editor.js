@@ -301,7 +301,7 @@ export function getCompletions(text, cursorPos, ctx = {}) {
   if (wordMatch) {
     const prefix = wordMatch[1];
     const allWords = [
-      ...COMPLETION_KEYWORDS.map((w) => ({ word: w, detail: 'Schlüsselwort' })),
+      ...COMPLETION_KEYWORDS.map((w) => ({ word: w, detail: w === 'MOD' ? 'Modulo = Rest einer Division' : 'Schlüsselwort' })),
       ...COMPLETION_FUNCS.map((w) => ({ word: w, detail: 'Funktion' }))
     ];
     return rankFilter(allWords, prefix, (it) => it.word).map((it) => ({

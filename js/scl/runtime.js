@@ -126,6 +126,18 @@ function createFbInstance(type) {
   }
 }
 
+// Typlose Konstanten 1/0 dürfen wie im TIA Portal für Bool stehen
+function isBoolIntLiteral(node) {
+  return Boolean(node) && node.type === 'Literal' && node.dataType === 'Int' && (node.value === 0 || node.value === 1);
+}
+
+// Vergleich Bool mit 1/0: Bool-Wert als Zahl vergleichen (TRUE = 1, FALSE = 0)
+function cmpValue(a, other) {
+  if (typeof a.value === 'boolean') return a.value ? 1 : 0;
+  if (other && typeof other.value === 'boolean') return Number(a.value);
+  return a.value;
+}
+
 export class SclPlc {
   /**
    * @param {Array<{section:string, name:string, type:string, startValue?:any}>} vars
@@ -208,7 +220,7 @@ export class SclPlc {
             }
           }
 
-          this._checkTypeCompatibility(targetLabel, targetType, rhsType, stmt.line);
+          this._checkTypeCompatibility(targetLabel, targetType, rhsType, stmt.line, stmt.value);
           break;
         }
 
@@ -257,14 +269,16 @@ export class SclPlc {
     }
   }
 
-  _checkTypeCompatibility(targetLabel, targetType, rhsType, line) {
+  _checkTypeCompatibility(targetLabel, targetType, rhsType, line, rhsNode = null) {
     if (!targetType || !rhsType) return;
+    // Wie im TIA Portal: die typlosen Konstanten 1 und 0 sind für Bool erlaubt (1 = TRUE, 0 = FALSE).
+    if (targetType === 'Bool' && isBoolIntLiteral(rhsNode)) return;
     if (!SCALAR_TYPES.has(targetType) || !SCALAR_TYPES.has(rhsType)) return;
     if (targetType === rhsType) return;
 
     if (targetType === 'Bool') {
       throw new SclError(
-        `Zeile ${line}: '${targetLabel}' ist vom Typ Bool, der Ausdruck rechts liefert aber ${rhsType}. Bool-Variablen bekommen TRUE/FALSE oder eine Bedingung.`,
+        `Zeile ${line}: '${targetLabel}' ist vom Typ Bool, der Ausdruck rechts liefert aber ${rhsType}. Bool-Variablen bekommen TRUE/FALSE (bzw. 1/0) oder eine Bedingung.`,
         line
       );
     }
@@ -334,7 +348,7 @@ export class SclPlc {
               arg.line
             );
           }
-          this._checkTypeCompatibility(pUpper, spec.types[pUpper], exprType, arg.line);
+          this._checkTypeCompatibility(pUpper, spec.types[pUpper], exprType, arg.line, arg.expr);
         } else {
           if (!isOut) {
             throw new SclError(
@@ -433,7 +447,7 @@ export class SclPlc {
             }
           }
         }
-        this._checkTypeCompatibility(pDef.name, pDef.type, exprType, arg.line);
+        this._checkTypeCompatibility(pDef.name, pDef.type, exprType, arg.line, arg.expr);
       } else {
         if (pDef.section !== 'Output') {
           throw new SclError(
@@ -1130,8 +1144,8 @@ export class SclPlc {
           case 'AND': return { value: Boolean(l.value) && Boolean(r.value), dataType: 'Bool' };
           case 'OR':  return { value: Boolean(l.value) || Boolean(r.value), dataType: 'Bool' };
           case 'XOR': return { value: Boolean(l.value) !== Boolean(r.value), dataType: 'Bool' };
-          case '=':   return { value: l.value === r.value, dataType: 'Bool' };
-          case '<>':  return { value: l.value !== r.value, dataType: 'Bool' };
+          case '=':   return { value: cmpValue(l) === cmpValue(r, l), dataType: 'Bool' };
+          case '<>':  return { value: cmpValue(l) !== cmpValue(r, l), dataType: 'Bool' };
           case '<':   return { value: l.value < r.value, dataType: 'Bool' };
           case '>':   return { value: l.value > r.value, dataType: 'Bool' };
           case '<=':  return { value: l.value <= r.value, dataType: 'Bool' };
