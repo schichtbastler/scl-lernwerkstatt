@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="light" data-font="normal">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SCL Lernwerkstatt – TIA Portal SCL lernen</title>
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#006b76" />
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" id="btnHome" role="button" tabindex="0">
+      <span class="brand-badge">SCL</span>
+      <span>SCL Lernwerkstatt</span>
+    </div>
+    <nav class="topnav">
+      <button class="nav-btn" data-view="home">Lektionen</button>
+      <button class="nav-btn" data-view="playground">Spielwiese</button>
+      <button class="nav-btn" data-view="reference">Nachschlagen</button>
+    </nav>
+    <div class="controls">
+      <button class="icon-btn" id="btnFontMinus" title="Schrift kleiner">A-</button>
+      <button class="icon-btn" id="btnFontPlus" title="Schrift größer">A+</button>
+      <button class="icon-btn" id="btnTheme" title="Hell / Dunkel wechseln">Dunkel</button>
+      <button class="icon-btn" id="btnExport" title="Fortschritt sichern">Speichern</button>
+      <label class="icon-btn file-label" title="Sicherung laden">
+        Laden<input type="file" id="inputImport" accept=".json" hidden />
+      </label>
+    </div>
+  </header>
+
+  <main id="appRoot" class="app-root"></main>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
