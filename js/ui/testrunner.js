@@ -1,5 +1,5 @@
 import { SclPlc } from '../scl/runtime.js';
-import { checkStyleguide } from '../scl/styleguide.js';
+import { checkStyleguide, findInputWrites, formatInputWriteWarning } from '../scl/styleguide.js';
 
 export function runTaskTests(task, code) {
   const results = [];
@@ -35,6 +35,21 @@ export function runTaskTests(task, code) {
     } catch (err) {
       results.push({ ok: false, message: err.message, line: err.line || 1 });
       break;
+    }
+  }
+  // Bei fehlgeschlagenem Test prüfen, ob versehentlich ein Eingang (Input) überschrieben wurde
+  if (results.some((r) => !r.ok)) {
+    try {
+      const plc = new SclPlc(task.vars, code, task.blocks || {});
+      for (const iw of findInputWrites(task.vars, plc.ast)) {
+        results.push({
+          ok: false,
+          message: formatInputWriteWarning(iw),
+          line: iw.line
+        });
+      }
+    } catch {
+      // Syntax-/Übersetzungsfehler wurde bereits oben gemeldet
     }
   }
   // Aufgaben zum Code-Aufräumen: zusätzlich 0 Styleguide-Warnungen verlangen

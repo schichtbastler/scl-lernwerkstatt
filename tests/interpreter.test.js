@@ -1,13 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parseScl } from '../js/scl/parser.js';
 import { SclPlc } from '../js/scl/runtime.js';
-import { checkStyleguide } from '../js/scl/styleguide.js';
+import { checkStyleguide, findInputWrites } from '../js/scl/styleguide.js';
 import { generateTiaSclSource, toPascalCase, mapTiaType } from '../js/scl/tia-export.js';
 import { LESSONS } from '../js/lessons/index.js';
 import { REFERENCE_ENTRIES } from '../js/reference-data.js';
 import { runTaskTests } from '../js/ui/testrunner.js';
 import { escapeHtml } from '../js/ui/html.js';
-import { normalizeState } from '../js/storage.js';
+import { taskLabel, formatTaskTitle } from '../js/ui/progress.js';
+import { getCompletions } from '../js/ui/editor.js';
+import { SNIPPET_GROUPS, findPlaceholders, suggestInstanceName } from '../js/ui/snippets.js';
+import {
+  normalizeState,
+  DEFAULT_PLAYGROUND_VARS,
+  DEFAULT_PLAYGROUND_GLOBALS,
+  DEFAULT_PLAYGROUND_CODE
+} from '../js/storage.js';
 
 test('Grundlogik: AND, OR, NOT, XOR und Selbsthaltung', () => {
   const vars = [
@@ -358,7 +367,6 @@ test('REGION & Styleguide: Timer in REGION ohne IF erlaubt, doppelter Ausgang ü
     { section: 'Output', name: 'lampe', type: 'Bool' }
   ];
 
-  // Timer in REGION (ohne IF) -> keine Warnung "innerhalb eines IF"
   const okCode = `
     REGION Zeitsteuerung
       #instVerz(IN := #ein, PT := T#2s);
@@ -369,7 +377,6 @@ test('REGION & Styleguide: Timer in REGION ohne IF erlaubt, doppelter Ausgang ü
   const warningsOk = checkStyleguide(vars, plcOk.ast);
   assert.deepEqual(warningsOk, []);
 
-  // Ausgang doppelt geschrieben über zwei REGIONs -> Warnung
   const badCode = `
     REGION Teil 1
       #lampe := TRUE;
@@ -400,6 +407,10 @@ test('TIA-SCL-Export: Lektion 13-1 (FC), 13-3 (FB + InstanceDB) und 16-2 (REGION
   assert.ok(idxFcDef >= 0, 'FC_Umrechnen muss mit exportiert werden');
   assert.ok(idxMain131 > idxFcDef, 'FC_Umrechnen muss vor dem Hauptbaustein stehen');
   assert.ok(exp131.content.includes('"FC_Umrechnen"(wertMm := #laengeMm, wertCm => #laengeCm);'));
+  // FC darf keine Startwerte in VAR_INPUT/VAR_OUTPUT haben (nur in VAR CONSTANT)
+  assert.ok(exp131.content.includes('laengeMm : Int;'));
+  assert.ok(!exp131.content.includes('laengeMm : Int := 150;'));
+  assert.ok(exp131.content.includes('FAKTOR : Real := 0.1;'));
 
   const task133 = lesson13.tasks.find((t) => t.id === '13-3');
   const exp133 = generateTiaSclSource({
@@ -417,8 +428,9 @@ test('TIA-SCL-Export: Lektion 13-1 (FC), 13-3 (FB + InstanceDB) und 16-2 (REGION
   assert.ok(exp133.content.includes('NON_RETAIN\r\n"FB_Motor"\r\nBEGIN\r\nEND_DATA_BLOCK'));
   assert.ok(exp133.content.includes('"instBand2DB"(start := #startBand2, stopp := #stoppAlle, motor => #band2);'));
   assert.ok(exp133.content.includes('#instBand1(start := #startBand1, stopp := #stoppAlle, motor => #band1);'));
+  // FB darf weiterhin Startwerte im VAR_INPUT haben
+  assert.ok(exp133.content.includes('stoppAlle : Bool := TRUE;'));
 
-  // TIA-Export von Aufgabe 16-2 enthält REGION / END_REGION unverändert
   const lesson16 = LESSONS.find((l) => l.id === 16);
   const task162 = lesson16.tasks.find((t) => t.id === '16-2');
   const exp162 = generateTiaSclSource({
@@ -533,4 +545,569 @@ test('Gespeicherter Stand: kaputte oder alte Daten legen die App nicht lahm', ()
   const s3 = normalizeState({ completed: { '1-1': true }, theme: 'dark' });
   assert.equal(s3.completed['1-1'], true);
   assert.equal(s3.theme, 'dark');
+});
+
+test('Input-Überschreibung: Aufgabe 1-3 erkennt vertauschte Zuweisung mit Tipp & Zeilennummer', () => {
+  const task13 = LESSONS.find((l) => l.id === 1).tasks.find((t) => t.id === '1-3');
+  const badCode = '#hupe := #tasterHupe;\n#schalterLicht := #licht;';
+  const resultsBad = runTaskTests(task13, badCode);
+  const hintEntry = resultsBad.find(
+    (r) =>
+      !r.ok &&
+      r.line === 2 &&
+      r.message.includes("Eingang '#schalterLicht' wird hier überschrieben") &&
+      r.message.includes("Meintest du '#licht := #schalterLicht;'")
+  );
+  assert.ok(hintEntry, 'Hinweis auf überschriebenen Eingang mit Korrekturvorschlag & Zeile 2 erwartet');
+
+  const goodCodeSwappedOrder = '#licht := #schalterLicht;\n#hupe := #tasterHupe;';
+  const resultsGood = runTaskTests(task13, goodCodeSwappedOrder);
+  assert.equal(resultsGood.every((r) => r.ok), true);
+});
+
+test('findInputWrites: findet Inputs in IF und REGION, ignoriert InOut und Static', () => {
+  const vars = [
+    { section: 'Input', name: 'ein1', type: 'Bool' },
+    { section: 'Input', name: 'ein2', type: 'Bool' },
+    { section: 'InOut', name: 'durchgang', type: 'Bool' },
+    { section: 'Static', name: 'statMerker', type: 'Bool' },
+    { section: 'Output', name: 'ausgang', type: 'Bool' }
+  ];
+  const code = `
+    IF #statMerker THEN
+      #ein1 := #ausgang;
+    END_IF;
+    REGION Testbereich
+      #ein2 := TRUE;
+      #durchgang := TRUE;
+      #statMerker := FALSE;
+    END_REGION
+  `;
+  const plc = new SclPlc(vars, code);
+  const writes = findInputWrites(vars, plc.ast);
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0].name, 'ein1');
+  assert.equal(writes[0].suggestion, '#ausgang := #ein1;');
+  assert.equal(writes[1].name, 'ein2');
+  assert.equal(writes[1].suggestion, null);
+});
+
+test('Statische Prüfung beim Übersetzen (Update 11c): Prüfungen a)–k) im nicht ausgeführten IF FALSE', () => {
+  const blocks = {
+    FC_Add: {
+      kind: 'FC',
+      vars: [
+        { section: 'Input', name: 'a', type: 'Int' },
+        { section: 'Output', name: 'sum', type: 'Int' }
+      ],
+      code: '#sum := #a + 1;'
+    },
+    FB_Sub: {
+      kind: 'FB',
+      vars: [
+        { section: 'Input', name: 'ein', type: 'Bool' },
+        { section: 'Output', name: 'out', type: 'Bool' }
+      ],
+      code: '#out := #ein;'
+    }
+  };
+  const vars = [
+    { section: 'Constant', name: 'MAX_WERT', type: 'Int', startValue: 10 },
+    { section: 'Input', name: 'ein', type: 'Bool' },
+    { section: 'Static', name: 'instT', type: 'TON' },
+    { section: 'Static', name: 'instCtu', type: 'CTU' },
+    { section: 'Static', name: 'instSub', type: 'FB_Sub' },
+    { section: 'Static', name: 'statArr', type: 'Array[0..3] of Int' },
+    { section: 'Output', name: 'lampe', type: 'Bool' },
+    { section: 'Output', name: 'zahl', type: 'Int' },
+    { section: 'Output', name: 'gross', type: 'DInt' },
+    { section: 'Output', name: 'komma', type: 'Real' },
+    { section: 'Output', name: 'zeit', type: 'Time' }
+  ];
+
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #lampe := #gibtsNicht;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /Die Variable '#gibtsNicht' existiert nicht in der Schnittstelle/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #MAX_WERT := 5;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /Konstante '#MAX_WERT' darf im Programm nicht verändert werden/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #lampe(IN := TRUE);\nEND_IF;', blocks),
+    (err) => err.line === 2 && /'#lampe' ist kein Timer-, Zähler-, Flanken- oder FB-Baustein/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #instT(EIN := TRUE, PT := T#1s);\nEND_IF;', blocks),
+    (err) =>
+      err.line === 2 &&
+      /Der Baustein #instT \(TON\) hat keinen Parameter 'EIN'/.test(err.message) &&
+      /Erlaubt sind: IN, PT \(Eingänge\) und Q, ET \(Ausgänge\)/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #instT(IN := TRUE, Q := #lampe);\nEND_IF;', blocks),
+    (err) => err.line === 2 && /'Q' ist ein Ausgang \(Output\)/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  FC_Add(falsch := 1, sum => #zahl);\nEND_IF;', blocks),
+    (err) => err.line === 2 && /keinen Parameter namens 'falsch'/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  FC_GibtsNicht(a := 1);\nEND_IF;', blocks),
+    (err) => err.line === 2 && /Der Baustein 'FC_GibtsNicht' existiert nicht/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #lampe := #instT.XY;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /'#instT' hat keinen Ausgang namens '\.XY'/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #lampe := #zahl.Q;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /'#zahl' ist kein Baustein/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #zahl := UNBEKANNT(1);\nEND_IF;', blocks),
+    (err) => err.line === 2 && /Unbekannte Funktion 'UNBEKANNT'/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #zahl := LIMIT(MN := 0, IN := 5);\nEND_IF;', blocks),
+    (err) => err.line === 2 && /In 'LIMIT\(\.\.\.\)' fehlt der Parameter 'MX'/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #statArr[5] := 1;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /Array-Index 5 liegt außerhalb von \[0\.\.3\]/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #zahl := #statArr[-1];\nEND_IF;', blocks),
+    (err) => err.line === 2 && /Array-Index -1 liegt außerhalb von \[0\.\.3\]/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #zahl[0] := 1;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /'#zahl' ist kein Array/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #zahl := 10 / 0;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /Division durch 0 ist nicht erlaubt/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #zahl := 10 MOD 0;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /MOD durch 0 ist nicht erlaubt/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #zahl := 40000;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /Wert 40000 passt nicht in Int/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #lampe := 5;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /'#lampe' ist vom Typ Bool, der Ausdruck rechts liefert aber Int/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #zahl := TRUE;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /'#zahl' ist vom Typ Int, der Ausdruck rechts liefert aber Bool/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #zeit := 500;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /'#zeit' ist vom Typ Time, der Ausdruck rechts liefert aber Int/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #zahl := #komma;\nEND_IF;', blocks),
+    (err) => err.line === 2 && /Nutze REAL_TO_INT/.test(err.message)
+  );
+});
+
+test('Statische Prüfung (Update 11c): Erlaubte Typ-Zuweisungen übersetzen ohne Fehler', () => {
+  const vars = [
+    { section: 'Input', name: 'intWert', type: 'Int', startValue: 10 },
+    { section: 'Input', name: 'realWert', type: 'Real', startValue: 3.7 },
+    { section: 'Static', name: 'instT', type: 'TON' },
+    { section: 'Static', name: 'instCtu', type: 'CTU' },
+    { section: 'Output', name: 'dintOut', type: 'DInt' },
+    { section: 'Output', name: 'realOut', type: 'Real' },
+    { section: 'Output', name: 'intOut', type: 'Int' },
+    { section: 'Output', name: 'lampe', type: 'Bool' },
+    { section: 'Output', name: 'zeit', type: 'Time' }
+  ];
+  const code = `
+    #dintOut := #intWert;
+    #realOut := #intWert;
+    #intOut := REAL_TO_INT(#realWert);
+    #lampe := #intWert > 5;
+    #zeit := T#2s;
+    #lampe := #instT.Q;
+    #intOut := #instCtu.CV;
+  `;
+  assert.doesNotThrow(() => new SclPlc(vars, code));
+});
+
+test('Sicherheitsnetz (Update 11c): Alle Musterlösungen, übersetzbare Startcodes, Nachschlage-Beispiele & Spielwiese übersetzen fehlerfrei', () => {
+  for (const lesson of LESSONS) {
+    for (const task of lesson.tasks || []) {
+      assert.doesNotThrow(
+        () => new SclPlc(task.vars, task.solution, task.blocks || {}),
+        `Musterlösung von ${task.id} muss fehlerfrei übersetzen`
+      );
+      if (task.starterCode && !task.starterCode.includes('___')) {
+        const declared = new Set(task.vars.map((v) => v.name));
+        let syntaxOk = true;
+        try {
+          parseScl(task.starterCode, declared);
+        } catch {
+          syntaxOk = false;
+        }
+        if (syntaxOk) {
+          assert.doesNotThrow(
+            () => new SclPlc(task.vars, task.starterCode, task.blocks || {}),
+            `Übersetzbarer Startcode von ${task.id} muss weiterhin fehlerfrei übersetzen`
+          );
+        }
+      }
+    }
+  }
+
+  assert.doesNotThrow(
+    () => new SclPlc(DEFAULT_PLAYGROUND_VARS, DEFAULT_PLAYGROUND_CODE, {}, DEFAULT_PLAYGROUND_GLOBALS),
+    'DEFAULT_PLAYGROUND_CODE muss fehlerfrei übersetzen'
+  );
+
+  const refBlocks = {
+    FC_Umrechnen: {
+      kind: 'FC',
+      vars: [
+        { section: 'Input', name: 'wertMm', type: 'Int' },
+        { section: 'Output', name: 'wertCm', type: 'Real' }
+      ],
+      code: '#wertCm := INT_TO_REAL(#wertMm) * 0.1;'
+    },
+    FC_ZaehlImpuls: {
+      kind: 'FC',
+      vars: [
+        { section: 'Input', name: 'freigabe', type: 'Bool' },
+        { section: 'InOut', name: 'zaehler', type: 'Int' }
+      ],
+      code: 'IF #freigabe THEN #zaehler := #zaehler + 1; END_IF;'
+    },
+    FB_Motor: {
+      kind: 'FB',
+      vars: [
+        { section: 'Input', name: 'start', type: 'Bool' },
+        { section: 'Input', name: 'stopp', type: 'Bool' },
+        { section: 'Output', name: 'motor', type: 'Bool' }
+      ],
+      code: '#motor := #start AND #stopp;'
+    }
+  };
+  const refGlobals = [
+    { name: 'Sensor_End', section: 'Input', type: 'Bool' },
+    { name: 'Motor_Band', section: 'Output', type: 'Bool' }
+  ];
+  const refVars = [
+    { section: 'Input', name: 'taster', type: 'Bool' },
+    { section: 'Input', name: 'freigabe', type: 'Bool' },
+    { section: 'Input', name: 'ein', type: 'Bool' },
+    { section: 'Input', name: 'start', type: 'Bool' },
+    { section: 'Input', name: 'stopp', type: 'Bool' },
+    { section: 'Input', name: 'stoerung1', type: 'Bool' },
+    { section: 'Input', name: 'stoerung2', type: 'Bool' },
+    { section: 'Input', name: 'einfahrt', type: 'Bool' },
+    { section: 'Input', name: 'ausfahrt', type: 'Bool' },
+    { section: 'Input', name: 'reset', type: 'Bool' },
+    { section: 'Input', name: 'takt', type: 'Bool' },
+    { section: 'Input', name: 'anzahl', type: 'Int' },
+    { section: 'Input', name: 'fuellstand', type: 'Int' },
+    { section: 'Input', name: 'teile', type: 'Int' },
+    { section: 'Input', name: 'rohWert', type: 'Int' },
+    { section: 'Input', name: 'sollwert', type: 'Int' },
+    { section: 'Input', name: 'soll', type: 'Real' },
+    { section: 'Input', name: 'ist', type: 'Real' },
+    { section: 'Input', name: 'stundenReal', type: 'Real' },
+    { section: 'Input', name: 'laengeMm', type: 'Int' },
+    { section: 'Constant', name: 'MAX_STAND', type: 'Int', startValue: 80 },
+    { section: 'Constant', name: 'PRO_KISTE', type: 'Int', startValue: 6 },
+    { section: 'Constant', name: 'MAX_PLAETZE', type: 'Int', startValue: 10 },
+    { section: 'Static', name: 'statEin', type: 'Bool' },
+    { section: 'Static', name: 'statMotor', type: 'Bool' },
+    { section: 'Static', name: 'statFreigabe', type: 'Bool' },
+    { section: 'Static', name: 'statLicht', type: 'Bool' },
+    { section: 'Static', name: 'statSchritt', type: 'Int' },
+    { section: 'Static', name: 'statStand', type: 'Int' },
+    { section: 'Static', name: 'statWerte', type: 'Array[0..9] of Int' },
+    { section: 'Static', name: 'statMesswerte', type: 'Array[0..3] of Int' },
+    { section: 'Static', name: 'instTimer', type: 'TON' },
+    { section: 'Static', name: 'instKurz', type: 'TON' },
+    { section: 'Static', name: 'instLang', type: 'TON' },
+    { section: 'Static', name: 'instNachlauf', type: 'TOF' },
+    { section: 'Static', name: 'instParkhaus', type: 'CTUD' },
+    { section: 'Static', name: 'instFlanke', type: 'R_TRIG' },
+    { section: 'Static', name: 'instMotor1', type: 'FB_Motor' },
+    { section: 'Temp', name: 'tempStueck', type: 'Int' },
+    { section: 'Temp', name: 'tempGewicht', type: 'Real' },
+    { section: 'Temp', name: 'tempNorm', type: 'Real' },
+    { section: 'Temp', name: 'temp1', type: 'Int' },
+    { section: 'Temp', name: 'temp2', type: 'Int' },
+    { section: 'Temp', name: 'tempMotor', type: 'Bool' },
+    { section: 'Temp', name: 'tempLampe', type: 'Bool' },
+    { section: 'Temp', name: 'tempSumme', type: 'Int' },
+    { section: 'Temp', name: 'tempI', type: 'Int' },
+    { section: 'Temp', name: 'tempIndex', type: 'Int' },
+    { section: 'Output', name: 'lampe', type: 'Bool' },
+    { section: 'Output', name: 'motor', type: 'Bool' },
+    { section: 'Output', name: 'stoerLampe', type: 'Bool' },
+    { section: 'Output', name: 'alarmVoll', type: 'Bool' },
+    { section: 'Output', name: 'nichtNull', type: 'Bool' },
+    { section: 'Output', name: 'foerderband', type: 'Bool' },
+    { section: 'Output', name: 'voll', type: 'Bool' },
+    { section: 'Output', name: 'leer', type: 'Bool' },
+    { section: 'Output', name: 'ergebnisReal', type: 'Real' },
+    { section: 'Output', name: 'gerundet', type: 'Int' },
+    { section: 'Output', name: 'volleKisten', type: 'Int' },
+    { section: 'Output', name: 'restTeile', type: 'Int' },
+    { section: 'Output', name: 'prozent', type: 'Real' },
+    { section: 'Output', name: 'sollBegrenzt', type: 'Int' },
+    { section: 'Output', name: 'kleinster', type: 'Int' },
+    { section: 'Output', name: 'groesster', type: 'Int' },
+    { section: 'Output', name: 'abweichung', type: 'Real' },
+    { section: 'Output', name: 'ganzeStunden', type: 'DInt' },
+    { section: 'Output', name: 'laufzeit', type: 'Time' },
+    { section: 'Output', name: 'belegt', type: 'Int' },
+    { section: 'Output', name: 'laengeCm', type: 'Real' },
+    { section: 'Output', name: 'aktuell', type: 'Int' }
+  ];
+
+  for (const entry of REFERENCE_ENTRIES) {
+    assert.doesNotThrow(
+      () => new SclPlc(refVars, entry.ex, refBlocks, refGlobals),
+      `Nachschlage-Beispiel '${entry.cmd}' muss fehlerfrei übersetzen`
+    );
+  }
+});
+
+test('Aufgabennummern (Teil 5): taskLabel, formatTaskTitle & eindeutige task.id im gesamten Kurs', () => {
+  assert.equal(taskLabel({ id: '1-3' }), '1.3');
+  assert.equal(taskLabel({ id: '16-2' }), '16.2');
+  assert.equal(formatTaskTitle({ id: '1-3', level: 'Aufgabe 3 (Selbst schreiben)' }), 'Aufgabe 1.3 – Selbst schreiben');
+
+  const seen = new Set();
+  for (const lesson of LESSONS) {
+    for (const task of lesson.tasks || []) {
+      assert.match(task.id, /^\d+-\d+$/, `Ungültiges task.id-Format: ${task.id}`);
+      const [lessonPrefix] = task.id.split('-');
+      assert.equal(Number(lessonPrefix), lesson.id, `task.id '${task.id}' passt nicht zu Lektion ${lesson.id}`);
+      assert.equal(seen.has(task.id), false, `Doppelte task.id gefunden: ${task.id}`);
+      seen.add(task.id);
+    }
+  }
+});
+
+test('Impuls-Timer TP: kurzer Impuls (PT <= Zykluszeit) kommt mindestens einen Zyklus an', () => {
+  const vars = [
+    { section: 'Input', name: 'taster', type: 'Bool' },
+    { section: 'Static', name: 'instImpuls', type: 'TP' },
+    { section: 'Output', name: 'lampe', type: 'Bool' }
+  ];
+  const code = `
+    #instImpuls(IN := #taster, PT := T#50ms);
+    #lampe := #instImpuls.Q;
+  `;
+  const plc = new SclPlc(vars, code);
+  plc.setInput('taster', true);
+  plc.step(50);
+  assert.equal(plc.getValue('lampe'), true);
+  plc.setInput('taster', false);
+  plc.step(50);
+  assert.equal(plc.getValue('lampe'), false);
+});
+
+test('Autovervollständigung (Update 13): getCompletions für #, ., ", (, Schlüsselwörter & Kommentare', () => {
+  const ctx = {
+    vars: [
+      { section: 'Input', name: 'start', type: 'Bool' },
+      { section: 'Static', name: 'statMotor', type: 'Bool' },
+      { section: 'Static', name: 'instTimer', type: 'TON' },
+      { section: 'Static', name: 'instUd', type: 'CTUD' },
+      { section: 'InstanceDB', name: 'instBandDB', type: 'FB_Motor' }
+    ],
+    globals: [
+      { section: 'Input', name: 'Sensor_End', address: '%I0.0', type: 'Bool' },
+      { section: 'Output', name: 'Motor_Band', address: '%Q0.0', type: 'Bool' }
+    ],
+    blocks: {
+      FC_Rechnen: {
+        kind: 'FC',
+        vars: [
+          { section: 'Input', name: 'wert', type: 'Int' },
+          { section: 'Output', name: 'erg', type: 'Real' }
+        ]
+      }
+    }
+  };
+
+  // "#sta" -> statMotor (und "beginnt mit" vor "enthält")
+  const cVar = getCompletions('#sta', 4, ctx);
+  assert.ok(cVar.some((x) => x.label === '#statMotor' && x.detail === 'Static · Bool'));
+  assert.ok(cVar.some((x) => x.label === '#start'));
+  assert.equal(getCompletions('#stat', 5, ctx)[0].label, '#statMotor');
+  // "beginnt mit" vor "enthält": bei "#t" kommt nichts, was nur "t" enthält, vor Treffern am Anfang
+  const cOrder = getCompletions('#mot', 4, ctx).map((x) => x.label);
+  assert.deepEqual(cOrder, ['#statMotor']);
+
+  // "#instTimer." -> Q, ET
+  const cTon = getCompletions('#instTimer.', 11, ctx).map((x) => x.label);
+  assert.deepEqual(cTon, ['Q', 'ET']);
+
+  // "#instUd." -> QU, QD, CV
+  const cCtud = getCompletions('#instUd.', 8, ctx).map((x) => x.label);
+  assert.deepEqual(cCtud, ['QU', 'QD', 'CV']);
+
+  // '"' -> globale Variablen, Instanz-DBs & FCs
+  const cGlob = getCompletions('"', 1, ctx).map((x) => x.label);
+  assert.ok(cGlob.includes('"Sensor_End"'));
+  assert.ok(cGlob.includes('"Motor_Band"'));
+  assert.ok(cGlob.includes('"instBandDB"'));
+  assert.ok(cGlob.includes('"FC_Rechnen"'));
+
+  // "#instTimer(" -> Schablone mit IN und PT
+  const cTpl = getCompletions('#instTimer(', 11, ctx);
+  assert.equal(cTpl.length, 1);
+  assert.ok(cTpl[0].insert.includes('IN :=') && cTpl[0].insert.includes('PT :='));
+
+  // "EN" -> END_IF, END_CASE, ...
+  const cKw = getCompletions('EN', 2, ctx).map((x) => x.label);
+  assert.ok(cKw.includes('END_IF') && cKw.includes('END_CASE') && cKw.includes('END_REGION'));
+
+  // Keine Vorschläge in // Kommentar, (* Blockkommentar *) oder hinter T#
+  assert.deepEqual(getCompletions('// #sta', 7, ctx), []);
+  assert.deepEqual(getCompletions('(* #sta', 7, ctx), []);
+  assert.deepEqual(getCompletions('T#2s', 4, ctx), []);
+});
+
+test('Snippets (Update 13): findPlaceholders & suggestInstanceName', () => {
+  const sample = 'IF _bedingung_ THEN\n  #out := INT_TO_REAL(_wert_);\nEND_IF;';
+  const phs = findPlaceholders(sample);
+  assert.deepEqual(
+    phs.map((p) => p.name),
+    ['bedingung', 'wert']
+  );
+  assert.equal(sample.slice(phs[0].start, phs[0].end), '_bedingung_');
+  assert.equal(sample.slice(phs[1].start, phs[1].end), '_wert_');
+
+  assert.equal(suggestInstanceName('TON', []), 'instTon1');
+  assert.equal(suggestInstanceName('TON', [{ name: 'instTon1' }]), 'instTon2');
+  assert.equal(suggestInstanceName('R_TRIG', []), 'instRTrig1');
+});
+
+test('Snippets (Update 13): Alle 40 Klick-Felder übersetzen fehlerfrei (inkl. 0 Styleguide-Warnungen für Steuerung & Timer)', () => {
+  const vars = [
+    { section: 'Input', name: 'ein', type: 'Bool' },
+    { section: 'Input', name: 'ein2', type: 'Bool' },
+    { section: 'Input', name: 'zahl', type: 'Int' },
+    { section: 'Input', name: 'komma', type: 'Real' },
+    { section: 'Constant', name: 'MAX_WERT', type: 'Int', startValue: 10 },
+    { section: 'Constant', name: 'MAX_REAL', type: 'Real', startValue: 100.0 },
+    { section: 'Static', name: 'statSchritt', type: 'Int' },
+    { section: 'Static', name: 'statHilf', type: 'Bool' },
+    { section: 'Static', name: 'instTon1', type: 'TON' },
+    { section: 'Static', name: 'instTof1', type: 'TOF' },
+    { section: 'Static', name: 'instTp1', type: 'TP' },
+    { section: 'Static', name: 'instCtu1', type: 'CTU' },
+    { section: 'Static', name: 'instCtd1', type: 'CTD' },
+    { section: 'Static', name: 'instCtud1', type: 'CTUD' },
+    { section: 'Static', name: 'instRTrig1', type: 'R_TRIG' },
+    { section: 'Static', name: 'instFTrig1', type: 'F_TRIG' },
+    { section: 'Temp', name: 'tempI', type: 'Int' },
+    { section: 'Output', name: 'lampe', type: 'Bool' },
+    { section: 'Output', name: 'intOut', type: 'Int' },
+    { section: 'Output', name: 'dintOut', type: 'DInt' },
+    { section: 'Output', name: 'realOut', type: 'Real' },
+    { section: 'Output', name: 'zeitOut', type: 'Time' }
+  ];
+
+  const fbInstByType = {
+    TON: 'instTon1',
+    TOF: 'instTof1',
+    TP: 'instTp1',
+    CTU: 'instCtu1',
+    CTD: 'instCtd1',
+    CTUD: 'instCtud1',
+    R_TRIG: 'instRTrig1',
+    F_TRIG: 'instFTrig1'
+  };
+
+  function fillSnippet(sn) {
+    const map = {
+      bedingung: '#ein',
+      variable: '#statSchritt',
+      zaehler: '#tempI',
+      start: '0',
+      ende: '#MAX_WERT',
+      anweisung: '#statHilf := TRUE;',
+      anweisung2: '#statHilf := FALSE;',
+      sonst: '#statSchritt := 0;',
+      titel: 'Testbereich',
+      ausdruck: '#ein',
+      instanz: fbInstByType[sn.fbType] || 'instTon1',
+      ein: '#ein',
+      zaehlen: '#ein',
+      reset: '#ein2',
+      laden: '#ein2',
+      hoch: '#ein',
+      runter: '#ein2',
+      sollwert: '#MAX_WERT',
+      signal: '#ein',
+      min: sn.id === 'fn-scalex' ? '0.0' : '0',
+      max: sn.id === 'fn-scalex' ? '#MAX_REAL' : '#MAX_WERT',
+      wert: sn.id === 'fn-scalex' ? '#komma' : '#zahl',
+      wert1: '#zahl',
+      wert2: '#MAX_WERT',
+      komma: '#komma',
+      ganzzahl: '#zahl',
+      teiler: '#MAX_WERT',
+      kommentar: 'Testkommentar',
+      baustein: 'FbTest',
+      funktion: 'Testfunktion',
+      autor: 'TE25a',
+      zeit: '2s'
+    };
+
+    let code = sn.insert;
+    for (const [k, v] of Object.entries(map)) {
+      code = code.replaceAll(`_${k}_`, v);
+    }
+
+    // Fragmente in minimalen gültigen SCL-Rahmen einbetten
+    if (sn.id === 'elsif') return `IF #ein THEN\n  #statHilf := TRUE;\n${code}\nEND_IF;`;
+    if (sn.id === 'exit') return `FOR #tempI := 0 TO #MAX_WERT DO\n  ${code}\nEND_FOR;`;
+    if (sn.id === 'op-assign') return `#lampe ${code}#ein;`;
+    if (['op-and', 'op-or', 'op-xor'].includes(sn.id)) return `#lampe := #ein ${code}#ein2;`;
+    if (sn.id === 'op-not') return `#lampe := ${code}#ein;`;
+    if (['op-eq', 'op-neq', 'op-lt', 'op-gt', 'op-lte', 'op-gte'].includes(sn.id)) return `#lampe := #zahl ${code}#MAX_WERT;`;
+    if (sn.id === 'op-parens') return `#lampe := ${code};`;
+    if (['fn-normx', 'fn-scalex', 'fn-int2real'].includes(sn.id)) return `#realOut := ${code};`;
+    if (sn.id === 'fn-trunc') return `#dintOut := ${code};`;
+    if (['fn-limit', 'fn-min', 'fn-max', 'fn-abs', 'fn-real2int'].includes(sn.id)) return `#intOut := ${code};`;
+    if (sn.id === 'op-mod') return `#intOut := #zahl ${code};`;
+    if (sn.id === 'misc-time') return `#zeitOut := ${code};`;
+    return code;
+  }
+
+  let totalCount = 0;
+  for (const grp of SNIPPET_GROUPS) {
+    for (const sn of grp.items) {
+      totalCount++;
+      const testCode = fillSnippet(sn);
+      assert.equal(
+        findPlaceholders(testCode).length,
+        0,
+        `Unersetzter Platzhalter in Snippet '${sn.id}': ${testCode}`
+      );
+      const plc = new SclPlc(vars, testCode);
+      if (grp.id === 'control' || grp.id === 'timers') {
+        const warnings = checkStyleguide(vars, plc.ast);
+        assert.deepEqual(
+          warnings,
+          [],
+          `Snippet '${sn.id}' erzeugt Styleguide-Warnungen: ${warnings.join(' | ')}`
+        );
+      }
+    }
+  }
+  assert.ok(totalCount >= 40, `Erwartet wurden mind. 40 Snippets, gefunden: ${totalCount}`);
 });

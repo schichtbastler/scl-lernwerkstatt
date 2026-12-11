@@ -93,9 +93,10 @@ function buildSingleBlockLines({ name, kind, description, author, today, vars, c
     'VERSION : 0.1'
   ];
 
+  // Im TIA Portal dürfen nur FBs Startwerte in VAR_INPUT/VAR_OUTPUT haben (FCs nur in VAR CONSTANT)
   const sectionOrder = [
-    { key: 'Input', header: '   VAR_INPUT', allowInit: true },
-    { key: 'Output', header: '   VAR_OUTPUT', allowInit: true },
+    { key: 'Input', header: '   VAR_INPUT', allowInit: kind === 'FB' },
+    { key: 'Output', header: '   VAR_OUTPUT', allowInit: kind === 'FB' },
     { key: 'InOut', header: '   VAR_IN_OUT', allowInit: false },
     { key: 'Static', header: '   VAR', allowInit: true },
     { key: 'Temp', header: '   VAR_TEMP', allowInit: false },
@@ -180,7 +181,6 @@ export function generateTiaSclSource({
 
   const sections = [];
 
-  // 1. Alle Hilfsbausteine (FC / FB) vor dem Hauptbaustein ausgeben
   for (const [bName, bDef] of blockEntries) {
     const bKind = bDef.kind === 'FB' ? 'FB' : 'FC';
     sections.push(
@@ -197,12 +197,10 @@ export function generateTiaSclSource({
     );
   }
 
-  // 2. Einzelinstanz-DBs (nach den FBs, vor dem aufrufenden Baustein)
   for (const dbVar of instanceDbs) {
     sections.push(buildInstanceDbLines(dbVar).join('\r\n'));
   }
 
-  // 3. Hauptbaustein
   sections.push(
     buildSingleBlockLines({
       name: safeName,

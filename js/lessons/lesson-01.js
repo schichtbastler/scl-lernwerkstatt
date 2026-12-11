@@ -12,6 +12,7 @@ export const lesson01 = {
       <li><strong>#</strong> steht vor jeder lokalen Variable aus deiner Bausteinschnittstelle (Input, Output, Static, Temp).</li>
       <li><strong>//</strong> beginnt einen Kommentar – das ist eine Notiz für Menschen, die SPS ignoriert sie.</li>
     </ul>
+    <div class="msg-box msg-warn"><strong>Merke:</strong> Links von <code>:=</code> steht das <strong>Ziel</strong> (die „Spule“), rechts die <strong>Quelle</strong> (die „Kontakte“). <code>#lampe := #taster;</code> ist richtig – <code>#taster := #lampe;</code> würde den Taster überschreiben.</div>
     <div class="kop-box">
       <strong>So sieht es in KOP aus:</strong>
       ${renderKopSvg('simple', { in1: '#taster', out: '#lampe' })}

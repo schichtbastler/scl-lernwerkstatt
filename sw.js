@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scl-lernwerkstatt-v12';
+const CACHE_NAME = 'scl-lernwerkstatt-v15';
 const ASSETS = [
   './',
   './index.html',
@@ -34,6 +34,8 @@ const ASSETS = [
   './js/lessons/lesson-16.js',
   './js/lessons/index.js',
   './js/ui/html.js',
+  './js/ui/progress.js',
+  './js/ui/snippets.js',
   './js/ui/editor.js',
   './js/ui/simulation.js',
   './js/ui/watchtable.js',

@@ -4,6 +4,7 @@ import { SclPlc, defaultValueFor } from './scl/runtime.js';
 import { checkStyleguide } from './scl/styleguide.js';
 import { generateTiaSclSource, downloadSclFile, toPascalCase } from './scl/tia-export.js';
 import { escapeHtml } from './ui/html.js';
+import { taskLabel, formatTaskTitle, findNextStep, findResumeTarget } from './ui/progress.js';
 import { createCodeEditor } from './ui/editor.js';
 import { renderSimulationPanel, updateSimulationOutputs } from './ui/simulation.js';
 import { renderWatchTable } from './ui/watchtable.js';
@@ -18,6 +19,7 @@ import {
   DEFAULT_PLAYGROUND_CODE
 } from './storage.js';
 
+const APP_VERSION = '15';
 const root = document.getElementById('appRoot');
 let state = loadState();
 if (!state.checklists) state.checklists = {};
@@ -45,6 +47,66 @@ function stopPlc() {
   if (plcTimer) {
     clearInterval(plcTimer);
     plcTimer = null;
+  }
+}
+
+function extractStatusMessages(container) {
+  if (!container) return '(keine Meldungen)';
+  const boxes = Array.from(container.querySelectorAll('.msg-box'));
+  if (boxes.length === 0) return '(keine Meldungen)';
+  return boxes
+    .map((el) => el.textContent.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+function openCopyFallbackDialog(title, reportText) {
+  const existing = document.getElementById('reportFallbackDialog');
+  if (existing) existing.remove();
+
+  const dlg = document.createElement('dialog');
+  dlg.id = 'reportFallbackDialog';
+  dlg.style.cssText =
+    'max-width:680px;width:92vw;border:2px solid var(--border);border-radius:14px;' +
+    'padding:20px;background:var(--surface);color:var(--text);';
+
+  dlg.innerHTML = `
+    <h3 style="margin-top:0;">${escapeHtml(title)}</h3>
+    <p>Bitte markiere den Text und kopiere ihn mit <strong>Strg + C</strong> in deine Nachricht:</p>
+    <textarea id="reportFallbackTa" readonly style="width:100%;height:260px;font-family:monospace;font-size:0.9em;padding:10px;border-radius:8px;border:2px solid var(--border);background:var(--surface-alt);color:var(--text);"></textarea>
+    <div class="toolbar" style="justify-content:flex-end;margin-top:12px;">
+      <button type="button" class="btn-primary" id="reportFallbackClose">Schließen</button>
+    </div>
+  `;
+  document.body.appendChild(dlg);
+  const ta = dlg.querySelector('#reportFallbackTa');
+  ta.value = reportText;
+  dlg.querySelector('#reportFallbackClose').onclick = () => {
+    dlg.close();
+    dlg.remove();
+  };
+  dlg.showModal();
+  ta.focus();
+  ta.select();
+}
+
+function copyProblemReport({ title, reportText, successMsg, statusContainer }) {
+  const showOk = () => {
+    if (!statusContainer) return;
+    const old = statusContainer.querySelector('.report-copied-msg');
+    if (old) old.remove();
+    const div = document.createElement('div');
+    div.className = 'msg-box msg-ok report-copied-msg';
+    div.textContent = successMsg;
+    statusContainer.prepend(div);
+  };
+
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(reportText)
+      .then(showOk)
+      .catch(() => openCopyFallbackDialog(title, reportText));
+  } else {
+    openCopyFallbackDialog(title, reportText);
   }
 }
 
@@ -200,10 +262,11 @@ document.getElementById('inputImport').onchange = (e) => {
 function showHome() {
   stopPlc();
   const activeLessons = LESSONS.filter((l) => !l.locked);
-  const totalTasks = activeLessons.reduce((s, l) => s + (l.tasks ? l.tasks.length : 0), 0);
   const allTaskIds = new Set(activeLessons.flatMap((l) => (l.tasks || []).map((t) => t.id)));
+  const totalTasks = allTaskIds.size;
   const doneTasks = Object.keys(state.completed).filter((id) => state.completed[id] && allTaskIds.has(id)).length;
   const pct = totalTasks ? Math.round((doneTasks / totalTasks) * 100) : 0;
+  const resume = findResumeTarget(LESSONS, state.completed, state.lastLesson || 1);
 
   root.innerHTML = `
     <section class="hero">
@@ -211,7 +274,7 @@ function showHome() {
       <p>Lerne Siemens TIA Portal SCL Schritt für Schritt – von KOP direkt zu eigenem Code.</p>
       <div><strong>Dein Fortschritt:</strong> ${doneTasks} von ${totalTasks} Programmieraufgaben gelöst (${pct} %)</div>
       <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-      <button class="btn-primary" id="btnContinue">Weitermachen (Lektion ${state.lastLesson || 1})</button>
+      <button class="btn-primary" id="btnContinue">${escapeHtml(resume.label)}</button>
     </section>
     <section class="lesson-grid">
       ${LESSONS.map((l) => {
@@ -234,6 +297,9 @@ function showHome() {
         }
         const solved = l.tasks.filter((t) => state.completed[t.id]).length;
         const allDone = !l.locked && l.tasks.length > 0 && solved === l.tasks.length;
+        const taskNums = l.tasks
+          .map((t) => `${taskLabel(t)}${state.completed[t.id] ? ' ✓' : ''}`)
+          .join(' · ');
         return `
           <article class="lesson-card ${allDone ? 'done' : ''} ${l.locked ? 'locked' : ''}">
             <div>
@@ -244,7 +310,8 @@ function showHome() {
             <div>
               ${l.locked
                 ? `<span class="badge">Kommt im nächsten Update</span>`
-                : `<div style="margin-bottom:8px;">Erledigt: ${solved} / ${l.tasks.length}</div>
+                : `<div style="margin-bottom:4px;">Erledigt: ${solved} / ${l.tasks.length}</div>
+                   <div style="font-size:0.82em;color:var(--muted);margin-bottom:10px;">${escapeHtml(taskNums)}</div>
                    <button class="btn-primary open-lesson" data-id="${l.id}">Öffnen</button>`}
             </div>
           </article>`;
@@ -252,7 +319,7 @@ function showHome() {
     </section>
   `;
 
-  document.getElementById('btnContinue').onclick = () => showLesson(state.lastLesson || 1);
+  document.getElementById('btnContinue').onclick = () => showLesson(resume.lessonId, resume.taskIndex);
   root.querySelectorAll('.open-lesson').forEach((b) => {
     b.onclick = () => showLesson(Number(b.dataset.id));
   });
@@ -267,6 +334,7 @@ function showLesson(lessonId, taskIndex = 0) {
 
   if (lesson.isGuide || !lesson.tasks || lesson.tasks.length === 0) {
     const items = lesson.checklist || [];
+    const nextStep = findNextStep(LESSONS, lesson.id, 0);
     root.innerHTML = `
       <div style="margin-bottom:12px;">
         <button id="btnBack">← Zur Übersicht</button>
@@ -291,10 +359,14 @@ function showLesson(lessonId, taskIndex = 0) {
           }).join('')}
         </div>
         <div id="guideStatus"></div>
+        ${nextStep ? `<div class="toolbar"><button class="btn-primary" id="btnGuideNext">${escapeHtml(nextStep.label)}</button></div>` : ''}
       </section>
     `;
 
     document.getElementById('btnBack').onclick = () => showHome();
+    if (nextStep) {
+      document.getElementById('btnGuideNext').onclick = () => showLesson(nextStep.lessonId, nextStep.taskIndex);
+    }
     const updateGuideMsg = () => {
       const done = items.filter((item) => state.checklists[`${lesson.id}-${item.id}`]).length;
       const statusEl = document.getElementById('guideStatus');
@@ -315,7 +387,11 @@ function showLesson(lessonId, taskIndex = 0) {
     return;
   }
 
-  const task = lesson.tasks[taskIndex];
+  const safeIdx = Math.max(0, Math.min(taskIndex, lesson.tasks.length - 1));
+  const task = lesson.tasks[safeIdx];
+  const taskNum = taskLabel(task);
+  const taskHeading = formatTaskTitle(task);
+  const nextStep = findNextStep(LESSONS, lesson.id, safeIdx);
   const savedCode = state.code[task.id] ?? task.starterCode;
   const taskBlocks = task.blocks || {};
 
@@ -331,11 +407,11 @@ function showLesson(lessonId, taskIndex = 0) {
         <hr style="margin:20px 0;border:none;border-top:2px solid var(--border);" />
         <div class="tabs">
           ${lesson.tasks.map((t, i) => `
-            <button class="tab-btn ${i === taskIndex ? 'active' : ''}" data-idx="${i}">
-              ${state.completed[t.id] ? '✓ ' : ''}Aufgabe ${i + 1}
+            <button class="tab-btn ${i === safeIdx ? 'active' : ''}" data-idx="${i}">
+              ${state.completed[t.id] ? '✓ ' : ''}Aufgabe ${escapeHtml(taskLabel(t))}
             </button>`).join('')}
         </div>
-        <h3>${escapeHtml(task.level)}</h3>
+        <h3>${escapeHtml(taskHeading)}</h3>
         <p>${escapeHtml(task.prompt)}</p>
         <div class="toolbar">
           <button id="btnHint1">Tipp 1</button>
@@ -347,7 +423,7 @@ function showLesson(lessonId, taskIndex = 0) {
 
       <section>
         <div class="panel">
-          <h3>SCL-Editor</h3>
+          <h3>SCL-Editor (Aufgabe ${escapeHtml(taskNum)})</h3>
           <div id="editorMount"></div>
           <div class="toolbar">
             <button class="btn-primary" id="btnCompile">Übersetzen</button>
@@ -356,6 +432,7 @@ function showLesson(lessonId, taskIndex = 0) {
             <button id="btnReset">Zurücksetzen</button>
             <button class="btn-primary" id="btnCheck">Aufgabe prüfen</button>
             <button id="btnExportScl">Als SCL-Quelle exportieren</button>
+            <button id="btnReport" style="margin-left:auto;font-size:0.85em;opacity:0.85;" title="Problembericht für diese Aufgabe kopieren">Problem melden</button>
           </div>
           <div id="statusArea"></div>
         </div>
@@ -378,11 +455,6 @@ function showLesson(lessonId, taskIndex = 0) {
     b.onclick = () => showLesson(lesson.id, Number(b.dataset.idx));
   });
 
-  const editor = createCodeEditor(document.getElementById('editorMount'), savedCode, (val) => {
-    state.code[task.id] = val;
-    saveState(state);
-  });
-
   const simMount = document.getElementById('simMount');
   const watchMount = document.getElementById('watchMount');
   const statusArea = document.getElementById('statusArea');
@@ -395,6 +467,25 @@ function showLesson(lessonId, taskIndex = 0) {
       inputState[v.name] = defaultValueFor(v.type, v.startValue, taskBlocks);
     }
   }
+
+  const editor = createCodeEditor(
+    document.getElementById('editorMount'),
+    savedCode,
+    (val) => {
+      state.code[task.id] = val;
+      saveState(state);
+      // Recompile-Fix: nach Code-Änderung laufende CPU stoppen und neu übersetzen erzwingen
+      if (plcTimer) {
+        stopPlc();
+        statusArea.innerHTML = `<div class="msg-box msg-warn">Code geändert – CPU gestoppt. Klicke auf „Start (RUN)“ zum Neuübersetzen.</div>`;
+      }
+      plc = null;
+    },
+    {
+      getContext: () => ({ vars: task.vars, globals: [], blocks: taskBlocks }),
+      showToolbar: true
+    }
+  );
 
   renderSimulationPanel(simMount, task.vars, inputState, (name, val) => {
     if (plc) plc.setInput(name, val);
@@ -447,6 +538,7 @@ function showLesson(lessonId, taskIndex = 0) {
 
   document.getElementById('btnReset').onclick = () => {
     stopPlc();
+    plc = null;
     editor.setValue(task.starterCode);
     state.code[task.id] = task.starterCode;
     saveState(state);
@@ -456,11 +548,31 @@ function showLesson(lessonId, taskIndex = 0) {
   document.getElementById('btnExportScl').onclick = () => {
     const prefix = task.vars.some((v) => v.section === 'Static') ? 'Fb' : 'Fc';
     openTiaExportDialog({
-      defaultName: `${prefix}Lektion${String(lesson.id).padStart(2, '0')}Aufgabe${taskIndex + 1}`,
-      description: `Lektion ${lesson.id} – ${task.level}`,
+      defaultName: `${prefix}Lektion${String(lesson.id).padStart(2, '0')}Aufgabe${safeIdx + 1}`,
+      description: taskHeading,
       vars: task.vars,
       code: editor.getValue(),
       blocks: taskBlocks
+    });
+  };
+
+  document.getElementById('btnReport').onclick = () => {
+    const report = [
+      `SCL Lernwerkstatt – Problem in Aufgabe ${taskNum}`,
+      `Lektion: ${lesson.id} – ${lesson.title}`,
+      `App-Version: ${APP_VERSION}`,
+      `Datum: ${new Date().toLocaleString('de-DE')}`,
+      '--- Code ---',
+      editor.getValue() || '(leer)',
+      '--- Letzte Meldungen ---',
+      extractStatusMessages(statusArea)
+    ].join('\n');
+
+    copyProblemReport({
+      title: `Problembericht für Aufgabe ${taskNum}`,
+      reportText: report,
+      successMsg: `Problembericht für Aufgabe ${taskNum} kopiert – einfach in eine Nachricht einfügen.`,
+      statusContainer: statusArea
     });
   };
 
@@ -474,14 +586,24 @@ function showLesson(lessonId, taskIndex = 0) {
     if (allOk) {
       state.completed[task.id] = true;
       saveState(state);
+      const activeTab = root.querySelector(`.tab-btn[data-idx="${safeIdx}"]`);
+      if (activeTab) activeTab.textContent = `✓ Aufgabe ${taskNum}`;
+      const nextBtnHtml = nextStep
+        ? `<div class="toolbar"><button class="btn-primary" id="btnNextStep">${escapeHtml(nextStep.label)}</button></div>`
+        : `<div class="toolbar"><button class="btn-primary" id="btnNextStep">Letzte Aufgabe geschafft! Zur Übersicht</button></div>`;
       statusArea.innerHTML =
-        `<div class="msg-box msg-ok"><strong>Alle Tests bestanden!</strong><br>${escapeHtml(task.praise)}</div>` +
-        results.map((r) => `<div class="msg-box msg-ok">✓ ${escapeHtml(r.message)}</div>`).join('');
+        `<div class="msg-box msg-ok"><strong>Aufgabe ${escapeHtml(taskNum)}: Alle Tests bestanden!</strong><br>${escapeHtml(task.praise)}</div>` +
+        nextBtnHtml +
+        results.map((r) => `<div class="msg-box msg-ok">✓ Aufgabe ${escapeHtml(taskNum)} · ${escapeHtml(r.message)}</div>`).join('');
+      const nextBtn = document.getElementById('btnNextStep');
+      if (nextBtn) {
+        nextBtn.onclick = () => (nextStep ? showLesson(nextStep.lessonId, nextStep.taskIndex) : showHome());
+      }
     } else {
-      const firstErr = results.find((r) => !r.ok);
+      const firstErr = results.find((r) => !r.ok && r.line) || results.find((r) => !r.ok);
       if (firstErr && firstErr.line) editor.setErrorLine(firstErr.line);
       statusArea.innerHTML = results
-        .map((r) => `<div class="msg-box ${r.ok ? 'msg-ok' : 'msg-err'}">${r.ok ? '✓ ' : '✗ '}${escapeHtml(r.message)}</div>`)
+        .map((r) => `<div class="msg-box ${r.ok ? 'msg-ok' : 'msg-err'}">${r.ok ? '✓ ' : '✗ '}Aufgabe ${escapeHtml(taskNum)} · ${escapeHtml(r.message)}</div>`)
         .join('');
     }
   };
@@ -498,11 +620,11 @@ function showLesson(lessonId, taskIndex = 0) {
       hintArea.innerHTML = `<div class="msg-box msg-warn">Versuche es erst noch selbst! Die Lösung wird nach 2 Prüfversuchen freigeschaltet (aktuell: ${tries}/2).</div>`;
       return;
     }
-    hintArea.innerHTML = `<div class="msg-box msg-ok"><strong>Musterlösung:</strong><div class="code-sample">${escapeHtml(task.solution)}</div></div>`;
+    hintArea.innerHTML = `<div class="msg-box msg-ok"><strong>Musterlösung (Aufgabe ${escapeHtml(taskNum)}):</strong><div class="code-sample">${escapeHtml(task.solution)}</div></div>`;
   };
 }
 
-// 3. SPIELWIESE (Bausteinschnittstelle + globale PLC-Variablentabelle + TIA-Export)
+// 3. SPIELWIESE (Bausteinschnittstelle + globale PLC-Variablentabelle + TIA-Export + Problem melden)
 function showPlayground() {
   stopPlc();
   const FB_TYPES = new Set(['TON', 'TOF', 'TP', 'CTU', 'CTD', 'CTUD', 'R_TRIG', 'F_TRIG']);
@@ -635,6 +757,7 @@ function showPlayground() {
         <button class="btn-danger" id="pgStop">Stopp</button>
         <button id="pgReset">Standard wiederherstellen</button>
         <button id="pgExportScl">Als SCL-Quelle exportieren</button>
+        <button id="pgReport" style="margin-left:auto;font-size:0.85em;opacity:0.85;" title="Problembericht für die Spielwiese kopieren">Problem melden</button>
       </div>
       <div id="pgStatus"></div>
 
@@ -655,15 +778,6 @@ function showPlayground() {
       </div>
     </div>
   `;
-
-  const editor = createCodeEditor(
-    document.getElementById('pgEditor'),
-    state.playgroundCode ?? DEFAULT_PLAYGROUND_CODE,
-    (val) => {
-      state.playgroundCode = val;
-      saveState(state);
-    }
-  );
 
   const simMount = document.getElementById('pgSim');
   const globalSimMount = document.getElementById('pgGlobalSim');
@@ -770,6 +884,30 @@ function showPlayground() {
       renderWatchTable(globalWatchMount, state.playgroundGlobals, globalInputState);
     }
   }
+
+  const editor = createCodeEditor(
+    document.getElementById('pgEditor'),
+    state.playgroundCode ?? DEFAULT_PLAYGROUND_CODE,
+    (val) => {
+      state.playgroundCode = val;
+      saveState(state);
+      // Recompile-Fix: bei Änderung laufende Spielwiese stoppen und neu übersetzen erzwingen
+      if (plcTimer) {
+        stopPlc();
+        statusEl.innerHTML = `<div class="msg-box msg-warn">Code geändert – Spielwiese gestoppt. Klicke auf „Start (RUN)“ zum Neuübersetzen.</div>`;
+      }
+      plc = null;
+    },
+    {
+      getContext: () => ({ vars: state.playgroundVars, globals: state.playgroundGlobals, blocks: {} }),
+      showToolbar: true,
+      onCreateVar: (v) => {
+        state.playgroundVars.push(v);
+        saveState(state);
+        rebuildPlaygroundPanels();
+      }
+    }
+  );
 
   rebuildPlaygroundPanels();
 
@@ -893,6 +1031,7 @@ function showPlayground() {
 
   document.getElementById('pgReset').onclick = () => {
     stopPlc();
+    plc = null;
     state.playgroundVars = DEFAULT_PLAYGROUND_VARS.map((v) => ({ ...v }));
     state.playgroundGlobals = DEFAULT_PLAYGROUND_GLOBALS.map((g) => ({ ...g }));
     state.playgroundCode = DEFAULT_PLAYGROUND_CODE;
@@ -911,6 +1050,36 @@ function showPlayground() {
       description: 'Eigener Baustein aus der SCL Spielwiese',
       vars: state.playgroundVars,
       code: editor.getValue()
+    });
+  };
+
+  document.getElementById('pgReport').onclick = () => {
+    const localList = state.playgroundVars
+      .map((v) => `${v.section} | #${v.name} | ${v.type}`)
+      .join('\n') || '(keine)';
+    const globalList = state.playgroundGlobals
+      .map((g) => `${g.section} | "${g.name}" | ${g.type}${g.address ? ' (' + g.address + ')' : ''}`)
+      .join('\n') || '(keine)';
+
+    const report = [
+      'SCL Lernwerkstatt – Problem in der Spielwiese',
+      `App-Version: ${APP_VERSION}`,
+      `Datum: ${new Date().toLocaleString('de-DE')}`,
+      '--- Bausteinschnittstelle ---',
+      localList,
+      '--- PLC-Variablentabelle ---',
+      globalList,
+      '--- Code ---',
+      editor.getValue() || '(leer)',
+      '--- Letzte Meldungen ---',
+      extractStatusMessages(statusEl)
+    ].join('\n');
+
+    copyProblemReport({
+      title: 'Problembericht für die Spielwiese',
+      reportText: report,
+      successMsg: 'Problembericht für die Spielwiese kopiert – einfach in eine Nachricht einfügen.',
+      statusContainer: statusEl
     });
   };
 }

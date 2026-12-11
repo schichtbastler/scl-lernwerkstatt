@@ -3,6 +3,60 @@ const STEP_NAME_REGEX = /schritt|step/i;
 const CMP_OPS = new Set(['=', '<>', '<', '>', '<=', '>=']);
 
 /**
+ * Findet alle Zuweisungen an Eingänge (section === 'Input', nicht global, kein Array-Index).
+ * Liefert [{ name, line, suggestion }].
+ */
+export function findInputWrites(varDefs, ast) {
+  const varMap = new Map(varDefs.map((v) => [v.name, v]));
+  const found = [];
+
+  function walk(stmts) {
+    if (!Array.isArray(stmts)) return;
+    for (const s of stmts) {
+      if (!s) continue;
+      if (s.type === 'Region') {
+        walk(s.body);
+      } else if (s.type === 'Assign') {
+        if (!s.isGlobal && !s.index) {
+          const targetDef = varMap.get(s.target);
+          if (targetDef && targetDef.section === 'Input') {
+            let suggestion = null;
+            if (s.value && s.value.type === 'VarRef') {
+              const rhsDef = varMap.get(s.value.name);
+              if (rhsDef && rhsDef.section === 'Output') {
+                suggestion = `#${s.value.name} := #${s.target};`;
+              }
+            }
+            found.push({ name: s.target, line: s.line, suggestion });
+          }
+        }
+      } else if (s.type === 'If') {
+        for (const br of s.branches || []) walk(br.body);
+        if (s.elseBody) walk(s.elseBody);
+      } else if (s.type === 'Case') {
+        for (const c of s.cases || []) walk(c.body);
+        if (s.elseBody) walk(s.elseBody);
+      } else if (s.type === 'For' || s.type === 'While' || s.type === 'Repeat') {
+        walk(s.body);
+      }
+    }
+  }
+
+  walk(ast && ast.body ? ast.body : []);
+  return found;
+}
+
+export function formatInputWriteWarning(w) {
+  let msg =
+    `Zeile ${w.line}: Der Eingang '#${w.name}' wird hier überschrieben. ` +
+    `Links von := steht immer das Ziel (meist ein Ausgang oder eine Static-Variable), rechts die Quelle.`;
+  if (w.suggestion) {
+    msg += ` Meintest du '${w.suggestion}'?`;
+  }
+  return msg;
+}
+
+/**
  * Prüft Schnittstelle & AST nach Siemens Programmierstyleguide S7-1200/1500.
  * Gibt nur gelbe Hinweise zurück (keine Fehler).
  */
@@ -39,6 +93,10 @@ export function checkStyleguide(varDefs, ast, blocks = {}) {
     if (!/^[a-z][a-zA-Z0-9]*$/.test(v.name)) {
       warnings.push(`Styleguide: Variable '${v.name}' sollte in camelCase geschrieben sein (klein beginnen, ohne Unterstriche).`);
     }
+  }
+
+  for (const iw of findInputWrites(varDefs, ast)) {
+    warnings.push(formatInputWriteWarning(iw));
   }
 
   const outputWrites = new Map();

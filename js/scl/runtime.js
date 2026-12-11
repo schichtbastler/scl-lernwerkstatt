@@ -4,16 +4,73 @@ import { SclError, parseTimeLiteral } from './lexer.js';
 const MAX_LOOP_ITERATIONS = 10000;
 const FB_TYPES = new Set(['TON', 'TOF', 'TP', 'CTU', 'CTD', 'CTUD', 'R_TRIG', 'F_TRIG']);
 
+const FB_SPECS = {
+  TON: { in: ['IN', 'PT'], out: ['Q', 'ET'], types: { IN: 'Bool', PT: 'Time', Q: 'Bool', ET: 'Time' } },
+  TOF: { in: ['IN', 'PT'], out: ['Q', 'ET'], types: { IN: 'Bool', PT: 'Time', Q: 'Bool', ET: 'Time' } },
+  TP: { in: ['IN', 'PT'], out: ['Q', 'ET'], types: { IN: 'Bool', PT: 'Time', Q: 'Bool', ET: 'Time' } },
+  CTU: { in: ['CU', 'R', 'PV'], out: ['Q', 'CV'], types: { CU: 'Bool', R: 'Bool', PV: 'Int', Q: 'Bool', CV: 'Int' } },
+  CTD: { in: ['CD', 'LD', 'PV'], out: ['Q', 'CV'], types: { CD: 'Bool', LD: 'Bool', PV: 'Int', Q: 'Bool', CV: 'Int' } },
+  CTUD: {
+    in: ['CU', 'CD', 'R', 'LD', 'PV'],
+    out: ['QU', 'QD', 'CV'],
+    types: { CU: 'Bool', CD: 'Bool', R: 'Bool', LD: 'Bool', PV: 'Int', QU: 'Bool', QD: 'Bool', CV: 'Int' }
+  },
+  R_TRIG: { in: ['CLK'], out: ['Q'], types: { CLK: 'Bool', Q: 'Bool' } },
+  F_TRIG: { in: ['CLK'], out: ['Q'], types: { CLK: 'Bool', Q: 'Bool' } }
+};
+
+const BUILTIN_FUNCS = {
+  INT_TO_REAL: [{ names: ['IN'], pos: 0 }],
+  REAL_TO_INT: [{ names: ['IN'], pos: 0 }],
+  ABS: [{ names: ['IN'], pos: 0 }],
+  TRUNC: [{ names: ['IN'], pos: 0 }],
+  MIN: [{ names: ['IN1'], pos: 0 }, { names: ['IN2'], pos: 1 }],
+  MAX: [{ names: ['IN1'], pos: 0 }, { names: ['IN2'], pos: 1 }],
+  LIMIT: [{ names: ['MN'], pos: 0 }, { names: ['IN'], pos: 1 }, { names: ['MX'], pos: 2 }],
+  NORM_X: [{ names: ['MIN'], pos: 0 }, { names: ['VALUE'], pos: 1 }, { names: ['MAX'], pos: 2 }],
+  SCALE_X: [{ names: ['MIN'], pos: 0 }, { names: ['VALUE'], pos: 1 }, { names: ['MAX'], pos: 2 }]
+};
+
+const SCALAR_TYPES = new Set(['Bool', 'Int', 'DInt', 'Real', 'Time']);
+
+function parseArrayType(type) {
+  if (typeof type !== 'string' || !type.startsWith('Array[')) return null;
+  const m = /^Array\[(-?\d+)\.\.(-?\d+)\]\s+of\s+(\w+)$/i.exec(type);
+  if (!m) return null;
+  return {
+    low: parseInt(m[1], 10),
+    high: parseInt(m[2], 10),
+    elemType: m[3]
+  };
+}
+
+function getConstantInt(node) {
+  if (!node) return null;
+  if (node.type === 'Literal' && node.dataType === 'Int') return node.value;
+  if (node.type === 'Unary' && node.op === '-' && node.arg && node.arg.type === 'Literal' && node.arg.dataType === 'Int') {
+    return -node.arg.value;
+  }
+  return null;
+}
+
+function isZeroLiteral(node) {
+  if (!node) return false;
+  if (node.type === 'Literal' && (node.dataType === 'Int' || node.dataType === 'Real')) {
+    return node.value === 0;
+  }
+  if (node.type === 'Unary' && node.op === '-' && node.arg) {
+    return isZeroLiteral(node.arg);
+  }
+  return false;
+}
+
 export function defaultValueFor(type, startValue, blocks = {}) {
   if (type.startsWith('Array[')) {
-    const m = /^Array\[(-?\d+)\.\.(-?\d+)\]\s+of\s+(\w+)$/i.exec(type);
-    if (!m) return { low: 0, high: 0, elemType: 'Int', items: [0] };
-    const low = parseInt(m[1], 10);
-    const high = parseInt(m[2], 10);
-    const elemType = m[3];
+    const arr = parseArrayType(type);
+    if (!arr) return { low: 0, high: 0, elemType: 'Int', items: [0] };
     const items = [];
-    for (let i = low; i <= high; i++) items.push(defaultValueFor(elemType, undefined, blocks));
-    return { low, high, elemType, items };
+    for (let i = arr.low; i <= arr.high; i++) items.push(defaultValueFor(arr.elemType, undefined, blocks));
+    return { low: arr.low, high: arr.high, elemType: arr.elemType, items };
   }
   if (FB_TYPES.has(type)) {
     return createFbInstance(type);
@@ -91,87 +148,441 @@ export class SclPlc {
       this.globalMap.set(g.name, g);
     }
     this.ast = parseScl(source, declared);
-    this._validateGlobals(this.ast.body);
+    this._validateProgram(this.ast.body);
     this.reset();
   }
 
-  _validateGlobals(stmts) {
+  _validateProgram(stmts) {
     if (!Array.isArray(stmts)) return;
     for (const stmt of stmts) {
       if (!stmt) continue;
       switch (stmt.type) {
         case 'Region':
-          this._validateGlobals(stmt.body);
+          this._validateProgram(stmt.body);
           break;
-        case 'Assign':
+
+        case 'Assign': {
+          let targetType = null;
+          let targetLabel = '';
           if (stmt.isGlobal) {
-            this._requireGlobal(stmt.target, stmt.line);
+            const gDef = this._requireGlobal(stmt.target, stmt.line);
+            targetType = gDef.type;
+            targetLabel = `"${stmt.target}"`;
+          } else {
+            const def = this._requireVar(stmt.target, stmt.line);
+            if (def.section === 'Constant') {
+              throw new SclError(
+                `Zeile ${stmt.line}: Die Konstante '#${stmt.target}' darf im Programm nicht verändert werden.`,
+                stmt.line
+              );
+            }
+            targetLabel = `#${stmt.target}`;
+            if (stmt.index) {
+              const arrInfo = parseArrayType(def.type);
+              if (!arrInfo) {
+                throw new SclError(`Zeile ${stmt.line}: '#${stmt.target}' ist kein Array.`, stmt.line);
+              }
+              this._validateExpr(stmt.index);
+              const idx = getConstantInt(stmt.index);
+              if (idx !== null && (idx < arrInfo.low || idx > arrInfo.high)) {
+                throw new SclError(
+                  `Zeile ${stmt.line}: Array-Index ${idx} liegt außerhalb von [${arrInfo.low}..${arrInfo.high}].`,
+                  stmt.line
+                );
+              }
+              targetType = arrInfo.elemType;
+            } else {
+              targetType = def.type;
+            }
           }
-          if (stmt.index) this._validateGlobalsExpr(stmt.index);
-          this._validateGlobalsExpr(stmt.value);
+
+          const rhsType = this._validateExpr(stmt.value);
+
+          if (targetType === 'Int') {
+            const constInt = getConstantInt(stmt.value);
+            if (constInt !== null && (constInt < -32768 || constInt > 32767)) {
+              throw new SclError(
+                `Zeile ${stmt.line}: Wert ${constInt} passt nicht in Int (-32768 bis 32767). Nutze DInt.`,
+                stmt.line
+              );
+            }
+          }
+
+          this._checkTypeCompatibility(targetLabel, targetType, rhsType, stmt.line);
           break;
+        }
+
         case 'FbCall':
-        case 'BlockCall':
-          for (const arg of stmt.args || []) {
-            this._validateGlobalsExpr(arg.expr);
-          }
+          this._validateFbCall(stmt);
           break;
+
+        case 'BlockCall':
+          this._validateBlockCall(stmt);
+          break;
+
         case 'If':
           for (const br of stmt.branches || []) {
-            this._validateGlobalsExpr(br.test);
-            this._validateGlobals(br.body);
+            this._validateExpr(br.test);
+            this._validateProgram(br.body);
           }
-          if (stmt.elseBody) this._validateGlobals(stmt.elseBody);
+          if (stmt.elseBody) this._validateProgram(stmt.elseBody);
           break;
+
         case 'Case':
-          this._validateGlobalsExpr(stmt.expr);
+          this._validateExpr(stmt.expr);
           for (const c of stmt.cases || []) {
-            this._validateGlobals(c.body);
+            this._validateProgram(c.body);
           }
-          if (stmt.elseBody) this._validateGlobals(stmt.elseBody);
+          if (stmt.elseBody) this._validateProgram(stmt.elseBody);
           break;
+
         case 'For':
-          this._validateGlobalsExpr(stmt.from);
-          this._validateGlobalsExpr(stmt.to);
-          if (stmt.by) this._validateGlobalsExpr(stmt.by);
-          this._validateGlobals(stmt.body);
+          this._requireVar(stmt.variable, stmt.line);
+          this._validateExpr(stmt.from);
+          this._validateExpr(stmt.to);
+          if (stmt.by) this._validateExpr(stmt.by);
+          this._validateProgram(stmt.body);
           break;
+
         case 'While':
-          this._validateGlobalsExpr(stmt.test);
-          this._validateGlobals(stmt.body);
+          this._validateExpr(stmt.test);
+          this._validateProgram(stmt.body);
           break;
+
         case 'Repeat':
-          this._validateGlobals(stmt.body);
-          this._validateGlobalsExpr(stmt.test);
+          this._validateProgram(stmt.body);
+          this._validateExpr(stmt.test);
           break;
       }
     }
   }
 
-  _validateGlobalsExpr(node) {
-    if (!node) return;
-    switch (node.type) {
-      case 'GlobalRef':
-        this._requireGlobal(node.name, node.line);
-        break;
-      case 'ArrayRef':
-        this._validateGlobalsExpr(node.index);
-        break;
-      case 'FuncCall':
-        if (Array.isArray(node.args)) {
-          for (const a of node.args) this._validateGlobalsExpr(a.expr);
-        } else if (node.arg) {
-          this._validateGlobalsExpr(node.arg);
-        }
-        break;
-      case 'Unary':
-        this._validateGlobalsExpr(node.arg);
-        break;
-      case 'Binary':
-        this._validateGlobalsExpr(node.left);
-        this._validateGlobalsExpr(node.right);
-        break;
+  _checkTypeCompatibility(targetLabel, targetType, rhsType, line) {
+    if (!targetType || !rhsType) return;
+    if (!SCALAR_TYPES.has(targetType) || !SCALAR_TYPES.has(rhsType)) return;
+    if (targetType === rhsType) return;
+
+    if (targetType === 'Bool') {
+      throw new SclError(
+        `Zeile ${line}: '${targetLabel}' ist vom Typ Bool, der Ausdruck rechts liefert aber ${rhsType}. Bool-Variablen bekommen TRUE/FALSE oder eine Bedingung.`,
+        line
+      );
     }
+
+    if (rhsType === 'Bool') {
+      throw new SclError(
+        `Zeile ${line}: '${targetLabel}' ist vom Typ ${targetType}, der Ausdruck rechts liefert aber Bool.`,
+        line
+      );
+    }
+
+    if (targetType === 'Time') {
+      throw new SclError(
+        `Zeile ${line}: '${targetLabel}' ist vom Typ Time, der Ausdruck rechts liefert aber ${rhsType}. Zeitwerte müssen mit T# beginnen (z. B. T#2s).`,
+        line
+      );
+    }
+
+    if (rhsType === 'Time') {
+      throw new SclError(
+        `Zeile ${line}: '${targetLabel}' ist vom Typ ${targetType}, der Ausdruck rechts liefert aber Time.`,
+        line
+      );
+    }
+
+    if ((targetType === 'Int' || targetType === 'DInt') && rhsType === 'Real') {
+      throw new SclError(
+        `Zeile ${line}: '${targetLabel}' ist vom Typ ${targetType}, der Ausdruck rechts liefert aber Real. Nutze REAL_TO_INT(...) oder TRUNC(...).`,
+        line
+      );
+    }
+  }
+
+  _validateFbCall(stmt) {
+    const def = this._requireVar(stmt.instance, stmt.line);
+    const isStdFb = FB_TYPES.has(def.type);
+    const customBlock = this.blocks[def.type];
+    const isCustomFb = Boolean(customBlock && customBlock.kind === 'FB');
+
+    if (!isStdFb && !isCustomFb) {
+      throw new SclError(
+        `Zeile ${stmt.line}: '#${stmt.instance}' ist kein Timer-, Zähler-, Flanken- oder FB-Baustein.`,
+        stmt.line
+      );
+    }
+
+    if (isStdFb) {
+      const spec = FB_SPECS[def.type];
+      for (const arg of stmt.args || []) {
+        const exprType = this._validateExpr(arg.expr);
+        const pUpper = arg.name.toUpperCase();
+        const isIn = spec.in.includes(pUpper);
+        const isOut = spec.out.includes(pUpper);
+
+        if (!isIn && !isOut) {
+          throw new SclError(
+            `Zeile ${arg.line}: Der Baustein #${stmt.instance} (${def.type}) hat keinen Parameter '${arg.name}'. ` +
+              `Erlaubt sind: ${spec.in.join(', ')} (Eingänge) und ${spec.out.join(', ')} (Ausgänge).`,
+            arg.line
+          );
+        }
+
+        if (arg.dir === ':=') {
+          if (isOut) {
+            throw new SclError(
+              `Zeile ${arg.line}: '${pUpper}' ist ein Ausgang (Output). Nutze '=>' statt ':='.`,
+              arg.line
+            );
+          }
+          this._checkTypeCompatibility(pUpper, spec.types[pUpper], exprType, arg.line);
+        } else {
+          if (!isOut) {
+            throw new SclError(
+              `Zeile ${arg.line}: '${pUpper}' ist kein Ausgang (Output). Nutze ':=' statt '=>'.`,
+              arg.line
+            );
+          }
+          if (arg.expr.type !== 'VarRef' && arg.expr.type !== 'GlobalRef') {
+            throw new SclError(
+              `Zeile ${arg.line}: Nach '=>' muss eine Zielvariable (z. B. #motor) stehen.`,
+              arg.line
+            );
+          }
+          this._validateOutputTarget(arg.expr, spec.types[pUpper], arg.line);
+        }
+      }
+      return;
+    }
+
+    this._validateCustomCallArgs(customBlock.vars || [], stmt.args || []);
+  }
+
+  _validateBlockCall(stmt) {
+    if (this.varMap.has(stmt.name)) {
+      const def = this.varMap.get(stmt.name);
+      const customBlock = this.blocks[def.type];
+      if (customBlock && customBlock.kind === 'FB') {
+        this._validateCustomCallArgs(customBlock.vars || [], stmt.args || []);
+        return;
+      }
+    }
+    const blockDef = this.blocks[stmt.name];
+    if (blockDef && blockDef.kind === 'FC') {
+      this._validateCustomCallArgs(blockDef.vars || [], stmt.args || []);
+      return;
+    }
+    throw new SclError(
+      `Zeile ${stmt.line}: Der Baustein '${stmt.name}' existiert nicht. Prüfe die Schreibweise.`,
+      stmt.line
+    );
+  }
+
+  _validateOutputTarget(exprNode, sourceType, line) {
+    if (exprNode.type === 'VarRef') {
+      const tDef = this._requireVar(exprNode.name, line);
+      if (tDef.section === 'Constant') {
+        throw new SclError(
+          `Zeile ${line}: Die Konstante '#${exprNode.name}' darf im Programm nicht verändert werden.`,
+          line
+        );
+      }
+      this._checkTypeCompatibility(`#${exprNode.name}`, tDef.type, sourceType, line);
+    } else if (exprNode.type === 'GlobalRef') {
+      const gDef = this._requireGlobal(exprNode.name, line);
+      this._checkTypeCompatibility(`"${exprNode.name}"`, gDef.type, sourceType, line);
+    }
+  }
+
+  _validateCustomCallArgs(blockVars, args) {
+    const paramByLower = new Map();
+    for (const v of blockVars) {
+      paramByLower.set(v.name.toLowerCase(), v);
+    }
+
+    for (const arg of args) {
+      const exprType = this._validateExpr(arg.expr);
+      const pDef = paramByLower.get(arg.name.toLowerCase());
+      if (!pDef) {
+        throw new SclError(
+          `Zeile ${arg.line}: Der Baustein hat keinen Parameter namens '${arg.name}'.`,
+          arg.line
+        );
+      }
+
+      if (arg.dir === ':=') {
+        if (pDef.section === 'Output') {
+          throw new SclError(
+            `Zeile ${arg.line}: '${pDef.name}' ist ein Ausgang (Output). Nutze '=>' statt ':='.`,
+            arg.line
+          );
+        }
+        if (pDef.section === 'InOut') {
+          if (arg.expr.type !== 'VarRef' && arg.expr.type !== 'GlobalRef') {
+            throw new SclError(
+              `Zeile ${arg.line}: An den InOut-Parameter '${pDef.name}' muss eine Variable (z. B. #statZaehler) übergeben werden.`,
+              arg.line
+            );
+          }
+          if (arg.expr.type === 'VarRef') {
+            const cDef = this._requireVar(arg.expr.name, arg.line);
+            if (cDef.section === 'Constant') {
+              throw new SclError(
+                `Zeile ${arg.line}: Die Konstante '#${arg.expr.name}' darf im Programm nicht verändert werden.`,
+                arg.line
+              );
+            }
+          }
+        }
+        this._checkTypeCompatibility(pDef.name, pDef.type, exprType, arg.line);
+      } else {
+        if (pDef.section !== 'Output') {
+          throw new SclError(
+            `Zeile ${arg.line}: '${pDef.name}' ist kein Ausgang (Output). Nutze ':=' statt '=>'.`,
+            arg.line
+          );
+        }
+        if (arg.expr.type !== 'VarRef' && arg.expr.type !== 'GlobalRef') {
+          throw new SclError(
+            `Zeile ${arg.line}: Nach '=>' muss eine Zielvariable (z. B. #motor) stehen.`,
+            arg.line
+          );
+        }
+        this._validateOutputTarget(arg.expr, pDef.type, arg.line);
+      }
+    }
+  }
+
+  _validateExpr(node) {
+    if (!node) return null;
+    switch (node.type) {
+      case 'Literal':
+        return node.dataType || null;
+
+      case 'GlobalRef': {
+        const gDef = this._requireGlobal(node.name, node.line);
+        return SCALAR_TYPES.has(gDef.type) ? gDef.type : null;
+      }
+
+      case 'VarRef': {
+        const def = this._requireVar(node.name, node.line);
+        return SCALAR_TYPES.has(def.type) ? def.type : null;
+      }
+
+      case 'ArrayRef': {
+        const def = this._requireVar(node.name, node.line);
+        const arrInfo = parseArrayType(def.type);
+        if (!arrInfo) {
+          throw new SclError(`Zeile ${node.line}: '#${node.name}' ist kein Array.`, node.line);
+        }
+        this._validateExpr(node.index);
+        const idx = getConstantInt(node.index);
+        if (idx !== null && (idx < arrInfo.low || idx > arrInfo.high)) {
+          throw new SclError(
+            `Zeile ${node.line}: Array-Index ${idx} liegt außerhalb von [${arrInfo.low}..${arrInfo.high}].`,
+            node.line
+          );
+        }
+        return SCALAR_TYPES.has(arrInfo.elemType) ? arrInfo.elemType : null;
+      }
+
+      case 'MemberRef': {
+        const def = this._requireVar(node.name, node.line);
+        if (FB_TYPES.has(def.type)) {
+          const spec = FB_SPECS[def.type];
+          const upper = node.member.toUpperCase();
+          if (!spec.in.includes(upper) && !spec.out.includes(upper)) {
+            throw new SclError(
+              `Zeile ${node.line}: '#${node.name}' hat keinen Ausgang namens '.${node.member}'.`,
+              node.line
+            );
+          }
+          return spec.types[upper] || null;
+        }
+        const customBlock = this.blocks[def.type];
+        if (customBlock && customBlock.kind === 'FB') {
+          const target = (customBlock.vars || []).find(
+            (v) => v.name.toLowerCase() === node.member.toLowerCase()
+          );
+          if (!target) {
+            throw new SclError(
+              `Zeile ${node.line}: '#${node.name}' hat keinen Ausgang namens '.${node.member}'.`,
+              node.line
+            );
+          }
+          return SCALAR_TYPES.has(target.type) ? target.type : null;
+        }
+        throw new SclError(
+          `Zeile ${node.line}: '#${node.name}' ist kein Baustein und hat keinen Ausgang namens '.${node.member}'.`,
+          node.line
+        );
+      }
+
+      case 'FuncCall': {
+        const required = BUILTIN_FUNCS[node.name];
+        if (!required) {
+          throw new SclError(`Zeile ${node.line}: Unbekannte Funktion '${node.name}'.`, node.line);
+        }
+        const args = node.args || [];
+        for (const a of args) {
+          this._validateExpr(a.expr);
+        }
+        const resolveArgType = (names, posIdx) => {
+          const upperNames = names.map((n) => n.toUpperCase());
+          const named = args.find((a) => a.name && upperNames.includes(a.name.toUpperCase()));
+          if (named) return this._validateExpr(named.expr);
+          if (args[posIdx] && !args[posIdx].name) return this._validateExpr(args[posIdx].expr);
+          throw new SclError(
+            `Zeile ${node.line}: In '${node.name}(...)' fehlt der Parameter '${names[0]}'.`,
+            node.line
+          );
+        };
+
+        const resolvedTypes = required.map((r) => resolveArgType(r.names, r.pos));
+        if (node.name === 'INT_TO_REAL' || node.name === 'NORM_X' || node.name === 'SCALE_X') return 'Real';
+        if (node.name === 'REAL_TO_INT') return 'Int';
+        if (node.name === 'TRUNC') return 'DInt';
+        if (node.name === 'ABS') return resolvedTypes[0] || null;
+        if (node.name === 'MIN' || node.name === 'MAX') {
+          if (resolvedTypes.includes('Real')) return 'Real';
+          if (resolvedTypes.includes('DInt')) return 'DInt';
+          return resolvedTypes[0] || resolvedTypes[1] || null;
+        }
+        if (node.name === 'LIMIT') {
+          if (resolvedTypes.includes('Real')) return 'Real';
+          return resolvedTypes[1] || resolvedTypes[0] || resolvedTypes[2] || null;
+        }
+        return null;
+      }
+
+      case 'Unary': {
+        const t = this._validateExpr(node.arg);
+        if (node.op === 'NOT') return 'Bool';
+        return t;
+      }
+
+      case 'Binary': {
+        const lt = this._validateExpr(node.left);
+        const rt = this._validateExpr(node.right);
+
+        if (node.op === '/' && isZeroLiteral(node.right)) {
+          throw new SclError(`Zeile ${node.line}: Division durch 0 ist nicht erlaubt!`, node.line);
+        }
+        if (node.op === 'MOD' && isZeroLiteral(node.right)) {
+          throw new SclError(`Zeile ${node.line}: MOD durch 0 ist nicht erlaubt!`, node.line);
+        }
+
+        if (['AND', 'OR', 'XOR', '=', '<>', '<', '>', '<=', '>='].includes(node.op)) {
+          return 'Bool';
+        }
+        if (node.op === 'MOD') return 'Int';
+        if (lt === 'Real' || rt === 'Real') return 'Real';
+        if (lt === 'Time' || rt === 'Time') return 'Time';
+        if (lt === 'DInt' || rt === 'DInt') return 'DInt';
+        if (lt === 'Int' || rt === 'Int') return 'Int';
+        return null;
+      }
+    }
+    return null;
   }
 
   reset() {
@@ -504,15 +915,17 @@ export class SclPlc {
         }
         break;
 
-      case 'TP':
-        if (inst.IN && !inst._prevIn && !inst._running) {
+      case 'TP': {
+        let startedNow = false;
+        if (inst.IN && !inst._prevIn && !inst._running && inst.PT > 0) {
           inst._running = true;
           inst.ET = 0;
           inst.Q = true;
+          startedNow = true;
         }
         if (inst._running) {
           inst.ET = Math.min(inst.ET + dt, inst.PT);
-          if (inst.ET >= inst.PT) {
+          if (!startedNow && inst.ET >= inst.PT) {
             inst._running = false;
             inst.Q = false;
           }
@@ -521,6 +934,7 @@ export class SclPlc {
         }
         inst._prevIn = Boolean(inst.IN);
         break;
+      }
 
       case 'CTU':
         if (inst.R) {
