@@ -11,6 +11,7 @@ import { escapeHtml } from '../js/ui/html.js';
 import { taskLabel, formatTaskTitle } from '../js/ui/progress.js';
 import { getCompletions } from '../js/ui/editor.js';
 import { SNIPPET_GROUPS, findPlaceholders, suggestInstanceName } from '../js/ui/snippets.js';
+import { buildFeedbackUrl, buildDetails, isPrefillReady, MAX_URL_LENGTH } from '../js/ui/feedback.js';
 import {
   normalizeState,
   DEFAULT_PLAYGROUND_VARS,
@@ -1135,4 +1136,33 @@ test('Bool mit 1/0 wie im TIA Portal (Zuweisung, Vergleich, Timer-Eingang)', () 
   assert.equal(plc.getValue('qT'), true);
   // Andere Zahlen bleiben für Bool verboten (wie im TIA Portal)
   assert.throws(() => new SclPlc(vars, '#q1 := 2;'), /Typ Bool/);
+});
+
+test('Fehler melden: vorausgefüllte Google-Formular-Adresse', () => {
+  const cfg = {
+    url: 'https://docs.google.com/forms/d/e/TEST/viewform',
+    fields: { art: 'entry.1', bereich: 'entry.2', kurz: 'entry.3', details: 'entry.4', datum: 'entry.5' },
+    options: { art: ['Fehler melden'], bereich: ['Übung'] }
+  };
+  // Ohne Feldnummern: keine Vorausfüllung
+  assert.equal(buildFeedbackUrl({ ...cfg, fields: { art: '', bereich: '', kurz: '', details: '' } }, {}), null);
+  assert.equal(isPrefillReady(cfg), true);
+
+  const url = buildFeedbackUrl(cfg, {
+    art: 'Fehler melden', bereich: 'Übung', kurz: 'Aufgabe 4.1: Taster & "Lampe" #1',
+    details: 'Zeile 1\nZeile 2 ä ö ü', datum: '2026-12-12'
+  });
+  assert.ok(url.startsWith(cfg.url + '?usp=pp_url&'));
+  const q = new URL(url).searchParams;
+  assert.equal(q.get('entry.1'), 'Fehler melden');
+  assert.equal(q.get('entry.2'), 'Übung');
+  assert.equal(q.get('entry.3'), 'Aufgabe 4.1: Taster & "Lampe" #1');
+  assert.equal(q.get('entry.4'), 'Zeile 1\nZeile 2 ä ö ü');
+  assert.equal(q.get('entry.5'), '2026-12-12');
+
+  // Sehr langer Code wird gekürzt, Adresse bleibt unter der Grenze
+  const long = buildFeedbackUrl(cfg, { art: 'Fehler melden', bereich: 'Übung', kurz: 'lang', details: buildDetails('x', 'ä'.repeat(20000), 20000) });
+  assert.ok(long.length <= MAX_URL_LENGTH, `Länge ${long.length}`);
+  assert.equal(new URL(long).searchParams.get('entry.3'), 'lang');
+  assert.ok(buildDetails('', 'A'.repeat(5000)).includes('…(gekürzt)'));
 });

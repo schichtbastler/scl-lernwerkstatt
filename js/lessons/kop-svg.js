@@ -1,7 +1,7 @@
 /**
  * Zeichnet einfache, klare Netzwerke als SVG – wahlweise in KOP (Strompfad,
  * Kontakte, Spule) oder FUP (Boxen &, >=1, =). Über dem Bild liegt ein
- * Umschalter KOP | FUP; die Wahl gilt für alle Bilder und wird gemerkt.
+ * Kippschalter KOP ⇄ FUP; die Wahl gilt für alle Bilder und wird gemerkt.
  */
 
 const PREF_KEY = 'scl_lernwerkstatt_netview';
@@ -156,7 +156,7 @@ function fupSvg(type, l) {
 }
 
 /**
- * Liefert HTML mit Umschalter KOP | FUP und beiden Darstellungen.
+ * Liefert HTML mit Kippschalter KOP ⇄ FUP und beiden Darstellungen.
  * Name bleibt aus Kompatibilitätsgründen renderKopSvg.
  */
 export function renderKopSvg(type, labels = {}) {
@@ -173,9 +173,12 @@ export function renderKopSvg(type, labels = {}) {
   const view = readPref();
   return `
     <div class="netview" data-view="${view}">
-      <div class="netview-switch" role="group" aria-label="Darstellung wählen">
-        <button type="button" class="netview-btn${view === 'kop' ? ' active' : ''}" data-netview="kop" aria-pressed="${view === 'kop'}">KOP</button>
-        <button type="button" class="netview-btn${view === 'fup' ? ' active' : ''}" data-netview="fup" aria-pressed="${view === 'fup'}">FUP</button>
+      <div class="netview-bar">
+        <button type="button" class="netview-toggle" role="switch" aria-checked="${view === 'fup' ? 'true' : 'false'}" aria-label="Darstellung KOP oder FUP">
+          <span class="netview-lbl netview-lbl-kop">KOP</span>
+          <span class="netview-track" aria-hidden="true"><span class="netview-knob"></span></span>
+          <span class="netview-lbl netview-lbl-fup">FUP</span>
+        </button>
       </div>
       <div class="netview-pane netview-kop">${kopSvg(type, l)}</div>
       <div class="netview-pane netview-fup">${fupSvg(type, l)}</div>
@@ -189,17 +192,15 @@ if (typeof document !== 'undefined' && !globalThis.__netviewHandler) {
     document.querySelectorAll('.netview').forEach((nv) => {
       if (nv.dataset.view === view) return;
       nv.dataset.view = view;
-      nv.querySelectorAll('.netview-btn').forEach((b) => {
-        const on = b.dataset.netview === view;
-        b.classList.toggle('active', on);
-        b.setAttribute('aria-pressed', on ? 'true' : 'false');
-      });
+      const toggle = nv.querySelector('.netview-toggle');
+      if (toggle) toggle.setAttribute('aria-checked', view === 'fup' ? 'true' : 'false');
     });
   };
   document.addEventListener('click', (e) => {
-    const btn = e.target && e.target.closest ? e.target.closest('.netview-btn') : null;
-    if (!btn) return;
-    const view = btn.dataset.netview === 'fup' ? 'fup' : 'kop';
+    const toggle = e.target && e.target.closest ? e.target.closest('.netview-toggle') : null;
+    if (!toggle) return;
+    // Schalter steht auf FUP (aria-checked=true) → auf KOP umschalten und umgekehrt
+    const view = toggle.getAttribute('aria-checked') === 'true' ? 'kop' : 'fup';
     try { localStorage.setItem(PREF_KEY, view); } catch (_) { /* ignorieren */ }
     applyView(view);
   });

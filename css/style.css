@@ -662,3 +662,50 @@ th { background: var(--surface-alt); }
   line-height: 1.5;
   text-align: center;
 }
+
+/* Einrast-Knopf für Taster in der Simulation (mehrere Taster gleichzeitig) */
+.sim-hold{margin-top:6px;font-size:.8em;padding:4px 8px;border-radius:6px;cursor:pointer}
+.sim-hold.active{background:var(--warn,#d97706);color:#fff;border-color:var(--warn,#d97706)}
+
+/* KOP/FUP-Kippschalter für Netzwerkbilder (Schieber links = KOP, rechts = FUP) */
+.netview[data-view="kop"] .netview-fup,.netview[data-view="fup"] .netview-kop{display:none}
+
+/* Lange Codezeilen bleiben im Editorfeld (horizontal scrollen statt herausragen) */
+.workspace > * { min-width: 0; }
+.editor-wrap { grid-template-columns: 48px minmax(0, 1fr); max-width: 100%; }
+.editor-stack { min-width: 0; overflow: hidden; border-radius: 0 8px 8px 0; }
+.editor-highlight { overflow: hidden; }
+.editor-input { overflow: auto; }
+.scl-editor-shell, .snippet-bar, .snippet-head, .snippet-groups, .snippet-body, .snippet-row { min-width: 0; max-width: 100%; }
+.panel { min-width: 0; }
+/* Breite Tabellen in Lektionstexten auf dem Handy seitlich scrollbar */
+.panel table { display: block; max-width: 100%; overflow-x: auto; }
+/* Auf dem Handy scrollt die Kopfleiste mit weg (sonst verdeckt sie ein Drittel des Bildschirms) */
+@media (max-width: 700px) { .topbar { position: static; } }
+
+/* Kopfzeile einer Lektion mit Kapitel-Navigation */
+.lesson-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.lesson-nav-title { flex: 1 1 220px; }
+.lesson-nav-steps { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+
+/* Fehler-melden-Dialog */
+.feedback-dialog { max-width: 620px; width: 92vw; border: 2px solid var(--border); border-radius: 14px; padding: 20px; background: var(--surface); color: var(--text); }
+.feedback-dialog .fb-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-weight: 600; }
+.feedback-dialog .fb-row input, .feedback-dialog .fb-row select, .feedback-dialog .fb-row textarea { font: inherit; font-weight: 400; padding: 8px; border-radius: 8px; border: 2px solid var(--border); background: var(--surface-alt); color: var(--text); }
+.feedback-dialog .fb-req { color: #dc2626; }
+.feedback-dialog .fb-check { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 6px; }
+.feedback-dialog .fb-details pre { white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow: auto; font-size: 0.8em; background: var(--surface-alt); padding: 8px; border-radius: 8px; }
+.feedback-dialog .fb-note { font-size: 0.85em; opacity: 0.8; }
+.footer-feedback { margin-top: 8px; font-size: 0.95em; }
+
+.netview-bar { margin: 6px 0; }
+.netview-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 8px; border: 0; background: transparent; color: inherit; cursor: pointer; font-weight: 600; }
+.netview-lbl { opacity: 0.45; transition: opacity .2s, color .2s; }
+.netview-toggle[aria-checked="false"] .netview-lbl-kop,
+.netview-toggle[aria-checked="true"] .netview-lbl-fup { opacity: 1; color: var(--primary); }
+.netview-track { position: relative; width: 44px; height: 24px; border-radius: 12px; background: var(--border); transition: background .2s; flex: 0 0 auto; }
+.netview-knob { position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: transform .2s; }
+.netview-toggle[aria-checked="true"] .netview-track { background: var(--primary); }
+.netview-toggle[aria-checked="true"] .netview-knob { transform: translateX(20px); }
+.netview-toggle:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; border-radius: 8px; }
+.netview-toggle:hover { background: transparent; }

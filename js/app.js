@@ -4,6 +4,7 @@ import { SclPlc, defaultValueFor } from './scl/runtime.js';
 import { checkStyleguide } from './scl/styleguide.js';
 import { generateTiaSclSource, downloadSclFile, toPascalCase } from './scl/tia-export.js';
 import { escapeHtml } from './ui/html.js';
+import { openFeedbackDialog } from './ui/feedback.js';
 import { taskLabel, formatTaskTitle, findNextStep, findResumeTarget } from './ui/progress.js';
 import { createCodeEditor } from './ui/editor.js';
 import { renderSimulationPanel, updateSimulationOutputs } from './ui/simulation.js';
@@ -19,7 +20,7 @@ import {
   DEFAULT_PLAYGROUND_CODE
 } from './storage.js';
 
-const APP_VERSION = '23';
+const APP_VERSION = '25';
 const root = document.getElementById('appRoot');
 let state = loadState();
 if (!state.checklists) state.checklists = {};
@@ -208,6 +209,24 @@ document.querySelectorAll('.nav-btn').forEach((b) => {
     if (b.dataset.view === 'reference') showReference();
   };
 });
+
+// Fehler melden aus der Fußzeile (gilt für jede Seite)
+const btnFeedbackFooter = document.getElementById('btnFeedbackFooter');
+if (btnFeedbackFooter) {
+  btnFeedbackFooter.onclick = () => {
+    const heading = document.querySelector('.lesson-nav-title, #appRoot h2');
+    openFeedbackDialog({
+      location: heading ? heading.textContent.trim().slice(0, 80) : '',
+      bereich: 'Allgemein',
+      getTechInfo: () => [
+        `App-Version: ${APP_VERSION}`,
+        `Datum: ${new Date().toLocaleString('de-DE')}`,
+        `Browser: ${(navigator.userAgent || '').slice(0, 120)}`,
+        `Bildschirm: ${window.innerWidth}×${window.innerHeight}, ${state.theme === 'dark' ? 'Dunkel' : 'Hell'}`
+      ].join('\n')
+    });
+  };
+}
 
 document.getElementById('btnTheme').onclick = () => {
   state.theme = state.theme === 'dark' ? 'light' : 'dark';
@@ -441,7 +460,7 @@ function showLesson(lessonId, taskIndex = 0) {
             <button id="btnReset">Zurücksetzen</button>
             <button class="btn-primary" id="btnCheck">Aufgabe prüfen</button>
             <button id="btnExportScl">Als SCL-Quelle exportieren</button>
-            <button id="btnReport" style="margin-left:auto;font-size:0.85em;opacity:0.85;" title="Problembericht für diese Aufgabe kopieren">Problem melden</button>
+            <button id="btnReport" style="margin-left:auto;font-size:0.85em;opacity:0.85;" title="Fehler oder Verbesserung zu dieser Aufgabe melden">Fehler melden</button>
           </div>
           <div id="statusArea"></div>
         </div>
@@ -571,9 +590,10 @@ function showLesson(lessonId, taskIndex = 0) {
 
   document.getElementById('btnReport').onclick = () => {
     const report = [
-      `SCL Lernwerkstatt – Problem in Aufgabe ${taskNum}`,
+      `SCL Lernwerkstatt – Aufgabe ${taskNum}`,
       `Lektion: ${lesson.id} – ${lesson.title}`,
       `App-Version: ${APP_VERSION}`,
+      `Browser: ${(navigator.userAgent || '').slice(0, 120)}`,
       `Datum: ${new Date().toLocaleString('de-DE')}`,
       '--- Code ---',
       editor.getValue() || '(leer)',
@@ -581,11 +601,10 @@ function showLesson(lessonId, taskIndex = 0) {
       extractStatusMessages(statusArea)
     ].join('\n');
 
-    copyProblemReport({
-      title: `Problembericht für Aufgabe ${taskNum}`,
-      reportText: report,
-      successMsg: `Problembericht für Aufgabe ${taskNum} kopiert – einfach in eine Nachricht einfügen.`,
-      statusContainer: statusArea
+    openFeedbackDialog({
+      location: `Aufgabe ${taskNum}`,
+      bereich: 'Übung',
+      getTechInfo: () => report
     });
   };
 
@@ -779,7 +798,7 @@ function showPlayground() {
         <button class="btn-danger" id="pgStop">Stopp</button>
         <button id="pgReset">Standard wiederherstellen</button>
         <button id="pgExportScl">Als SCL-Quelle exportieren</button>
-        <button id="pgReport" style="margin-left:auto;font-size:0.85em;opacity:0.85;" title="Problembericht für die Spielwiese kopieren">Problem melden</button>
+        <button id="pgReport" style="margin-left:auto;font-size:0.85em;opacity:0.85;" title="Fehler oder Verbesserung zur Spielwiese melden">Fehler melden</button>
       </div>
       <div id="pgStatus"></div>
 
@@ -1084,8 +1103,9 @@ function showPlayground() {
       .join('\n') || '(keine)';
 
     const report = [
-      'SCL Lernwerkstatt – Problem in der Spielwiese',
+      'SCL Lernwerkstatt – Spielwiese',
       `App-Version: ${APP_VERSION}`,
+      `Browser: ${(navigator.userAgent || '').slice(0, 120)}`,
       `Datum: ${new Date().toLocaleString('de-DE')}`,
       '--- Bausteinschnittstelle ---',
       localList,
@@ -1097,11 +1117,10 @@ function showPlayground() {
       extractStatusMessages(statusEl)
     ].join('\n');
 
-    copyProblemReport({
-      title: 'Problembericht für die Spielwiese',
-      reportText: report,
-      successMsg: 'Problembericht für die Spielwiese kopiert – einfach in eine Nachricht einfügen.',
-      statusContainer: statusEl
+    openFeedbackDialog({
+      location: 'Spielwiese',
+      bereich: 'Übung',
+      getTechInfo: () => report
     });
   };
 }
