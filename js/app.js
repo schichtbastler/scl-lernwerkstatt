@@ -20,7 +20,7 @@ import {
   DEFAULT_PLAYGROUND_CODE
 } from './storage.js';
 
-const APP_VERSION = '25';
+const APP_VERSION = '26';
 const root = document.getElementById('appRoot');
 let state = loadState();
 if (!state.checklists) state.checklists = {};

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scl-lernwerkstatt-v25';
+const CACHE_NAME = 'scl-lernwerkstatt-v26';
 const ASSETS = [
   './',
   './index.html',

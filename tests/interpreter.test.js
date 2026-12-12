@@ -11,7 +11,7 @@ import { escapeHtml } from '../js/ui/html.js';
 import { taskLabel, formatTaskTitle } from '../js/ui/progress.js';
 import { getCompletions } from '../js/ui/editor.js';
 import { SNIPPET_GROUPS, findPlaceholders, suggestInstanceName } from '../js/ui/snippets.js';
-import { buildFeedbackUrl, buildDetails, isPrefillReady, MAX_URL_LENGTH } from '../js/ui/feedback.js';
+import { buildFeedbackUrl, buildDetails, isPrefillReady, buildFormResponse, MAX_URL_LENGTH } from '../js/ui/feedback.js';
 import {
   normalizeState,
   DEFAULT_PLAYGROUND_VARS,
@@ -1165,4 +1165,20 @@ test('Fehler melden: vorausgefüllte Google-Formular-Adresse', () => {
   assert.ok(long.length <= MAX_URL_LENGTH, `Länge ${long.length}`);
   assert.equal(new URL(long).searchParams.get('entry.3'), 'lang');
   assert.ok(buildDetails('', 'A'.repeat(5000)).includes('…(gekürzt)'));
+});
+
+test('Fehler melden: direktes Absenden an Google (formResponse, Datum getrennt)', () => {
+  const cfg = {
+    url: 'https://docs.google.com/forms/d/e/TEST/viewform',
+    fields: { art: 'entry.1', bereich: 'entry.2', kurz: 'entry.3', details: 'entry.4', datum: 'entry.5' }
+  };
+  assert.equal(buildFormResponse({ ...cfg, fields: { art: '' } }, {}), null);
+  const r = buildFormResponse(cfg, { art: 'Fehler melden', bereich: 'Übung', kurz: 'Kurz', details: 'Lang & "x"', datum: '2026-03-07' });
+  assert.equal(r.url, 'https://docs.google.com/forms/d/e/TEST/formResponse');
+  assert.equal(r.body.get('entry.1'), 'Fehler melden');
+  assert.equal(r.body.get('entry.2'), 'Übung');
+  assert.equal(r.body.get('entry.4'), 'Lang & "x"');
+  assert.equal(r.body.get('entry.5_year'), '2026');
+  assert.equal(r.body.get('entry.5_month'), '3');
+  assert.equal(r.body.get('entry.5_day'), '7');
 });

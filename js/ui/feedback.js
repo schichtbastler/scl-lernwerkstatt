@@ -52,6 +52,27 @@ export function buildFeedbackUrl(config, values) {
   return url;
 }
 
+/**
+ * Formulardaten für das direkte Absenden an Google (…/formResponse).
+ * Datumsfelder erwartet Google beim Absenden getrennt als _year/_month/_day.
+ */
+export function buildFormResponse(config, values) {
+  if (!isPrefillReady(config)) return null;
+  const f = config.fields;
+  const body = new URLSearchParams();
+  body.append(f.art, values.art);
+  body.append(f.bereich, values.bereich);
+  body.append(f.kurz, values.kurz);
+  body.append(f.details, values.details || '');
+  if (f.datum && /^\d{4}-\d{2}-\d{2}$/.test(values.datum || '')) {
+    const [y, m, d] = values.datum.split('-');
+    body.append(`${f.datum}_year`, y);
+    body.append(`${f.datum}_month`, String(Number(m)));
+    body.append(`${f.datum}_day`, String(Number(d)));
+  }
+  return { url: config.url.replace(/\/viewform.*$/, '/formResponse'), body };
+}
+
 function copyText(text) {
   if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     return navigator.clipboard.writeText(text).then(() => true, () => false);
@@ -95,11 +116,11 @@ export function openFeedbackDialog({ location = '', bereich = 'Allgemein', getTe
     </label>
     <label class="fb-check"><input type="checkbox" id="fbTech" checked> Aufgabe, Code und Meldungen mitschicken (hilft beim Finden des Fehlers)</label>
     <details class="fb-details"><summary>Was wird mitgeschickt?</summary><pre id="fbTechPre"></pre></details>
-    <p class="fb-note">Die Meldung wird über ein Google Formular gesendet. Bitte keine persönlichen Daten eingeben.</p>
+    <p class="fb-note">Die Meldung wird an ein Google Formular gesendet. Bitte keine persönlichen Daten eingeben.</p>
     <div id="fbMsg"></div>
     <div class="toolbar" style="justify-content:flex-end;margin-top:12px;">
       <button type="button" id="fbCancel">Abbrechen</button>
-      <button type="button" class="btn-primary" id="fbSend">Weiter zum Formular</button>
+      <button type="button" class="btn-primary" id="fbSend">${isPrefillReady(cfg) ? 'Absenden' : 'Weiter zum Formular'}</button>
     </div>
   `;
 
@@ -137,11 +158,26 @@ export function openFeedbackDialog({ location = '', bereich = 'Allgemein', getTe
       datum: isoDate()
     };
 
-    const url = buildFeedbackUrl(cfg, values);
-    if (url) {
-      window.open(url, '_blank', 'noopener');
-      showMsg('msg-ok', 'Das Formular wurde in einem neuen Tab geöffnet und ist schon ausgefüllt – dort bitte nur noch auf „Senden“ klicken.');
-      $('#fbSend').textContent = 'Formular erneut öffnen';
+    const direct = buildFormResponse(cfg, values);
+    if (direct && typeof fetch === 'function') {
+      // Direkt aus der App absenden – das Google Formular muss nicht mehr geöffnet werden
+      const sendBtn = $('#fbSend');
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'Wird gesendet …';
+      fetch(direct.url, { method: 'POST', mode: 'no-cors', body: direct.body })
+        .then(() => {
+          showMsg('msg-ok', 'Danke! Deine Meldung wurde gesendet.');
+          sendBtn.textContent = 'Gesendet ✓';
+          setTimeout(close, 2500);
+        })
+        .catch(() => {
+          // z. B. offline: vorausgefülltes Formular als Ausweg öffnen
+          const url = buildFeedbackUrl(cfg, values);
+          if (url) window.open(url, '_blank', 'noopener');
+          sendBtn.disabled = false;
+          sendBtn.textContent = 'Erneut versuchen';
+          showMsg('msg-warn', 'Direktes Senden hat nicht geklappt (keine Verbindung?). Das ausgefüllte Formular wurde in einem neuen Tab geöffnet – dort auf „Senden“ klicken.');
+        });
       return;
     }
 
