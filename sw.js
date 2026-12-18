@@ -1,4 +1,4 @@
-const CACHE_NAME = 'scl-lernwerkstatt-v26';
+const CACHE_NAME = 'scl-lernwerkstatt-v33';
 const ASSETS = [
   './',
   './index.html',
@@ -35,6 +35,8 @@ const ASSETS = [
   './js/lessons/lesson-15.js',
   './js/lessons/lesson-16.js',
   './js/lessons/lesson-17.js',
+  './js/lessons/lesson-18.js',
+  './js/lessons/lesson-19.js',
   './js/lessons/kombi-a.js',
   './js/lessons/kombi-b.js',
   './js/lessons/index.js',
@@ -64,15 +66,21 @@ self.addEventListener('activate', (event) => {
 // Netzwerk zuerst, Cache als Fallback (damit Updates sofort ankommen)
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  // Nur eigene Dateien cachen (keine fremden Seiten wie Google Forms)
+  if (new URL(event.request.url).origin !== self.location.origin) return;
   event.respondWith(
     fetch(event.request)
       .then((networkResponse) => {
         if (networkResponse && networkResponse.ok) {
           const copy = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)));
         }
         return networkResponse;
       })
-      .catch(() => caches.match(event.request))
+      .catch(() =>
+        caches.match(event.request, { ignoreSearch: true }).then(
+          (hit) => hit || (event.request.mode === 'navigate' ? caches.match('./index.html') : undefined)
+        )
+      )
   );
 });

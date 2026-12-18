@@ -17,13 +17,14 @@ export function toPascalCase(rawName) {
     .replace(/ö/g, 'oe').replace(/Ö/g, 'Oe')
     .replace(/ü/g, 'ue').replace(/Ü/g, 'Ue')
     .replace(/ß/g, 'ss')
-    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .replace(/[^a-zA-Z0-9_]+/g, ' ')
     .trim();
 
   if (!cleaned) return 'SclBaustein';
 
   const result = cleaned
     .split(/\s+/)
+    // Unterstriche bleiben erhalten (z. B. FB_Foerderband), wie im TIA Portal üblich
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join('');
 
@@ -35,13 +36,16 @@ export function mapTiaType(type) {
   if (TIA_TYPE_MAP[type]) return TIA_TYPE_MAP[type];
   if (STANDARD_TYPES.has(type)) return type;
   if (/^Array\[/i.test(type)) return type;
+  if (/^"[^"]+"$/.test(type)) return type;
   return `"${type}"`;
 }
 
 export function formatTiaStartValue(type, value) {
   if (value === undefined || value === '' || value === null) return null;
   if (type === 'Bool') {
-    return value === true || String(value).toLowerCase() === 'true' ? 'TRUE' : 'FALSE';
+    return value === true || value === 1 || String(value).toLowerCase() === 'true' || String(value) === '1'
+      ? 'TRUE'
+      : 'FALSE';
   }
   if (type === 'Int' || type === 'DInt') {
     return String(parseInt(value, 10) || 0);
@@ -66,18 +70,64 @@ function escapeRegExp(str) {
 
 function quoteGlobalCalls(code, callNames) {
   if (!callNames || callNames.length === 0) return code;
-  const lines = String(code || '').replace(/\r\n/g, '\n').split('\n');
-  return lines.map((line) => {
-    const comIdx = line.indexOf('//');
-    let codePart = comIdx >= 0 ? line.slice(0, comIdx) : line;
-    const comPart = comIdx >= 0 ? line.slice(comIdx) : '';
-
+  // Kommentare (// und (* *)) sowie bereits gequotete Namen bleiben unangetastet
+  const parts = String(code || '').replace(/\r\n/g, '\n').split(/(\(\*[\s\S]*?(?:\*\)|$)|\/\/[^\n]*|"[^"\n]*")/);
+  return parts.map((part, idx) => {
+    if (idx % 2 === 1) return part;
+    let codePart = part;
     for (const name of callNames) {
       const re = new RegExp(`(^|[^#"\\w])(${escapeRegExp(name)})(\\s*\\()`, 'g');
       codePart = codePart.replace(re, '$1"$2"$3');
     }
-    return codePart + comPart;
-  }).join('\n');
+    return codePart;
+  }).join('');
+}
+
+function collectUsedUdts(vars, blocks, udts) {
+  if (!udts || typeof udts !== 'object') return [];
+  const used = [];
+  const seen = new Set();
+
+  function inspectVarList(list) {
+    for (const v of list || []) {
+      const t = String(v.type || '').trim();
+      let udtName = null;
+      const direct = /^"([^"]+)"$/.exec(t);
+      if (direct) {
+        udtName = direct[1];
+      } else {
+        const arr = /^Array\[[^\]]+\]\s+of\s+"([^"]+)"$/i.exec(t);
+        if (arr) udtName = arr[1];
+      }
+      if (udtName && Array.isArray(udts[udtName]) && !seen.has(udtName)) {
+        seen.add(udtName);
+        used.push(udtName);
+      }
+    }
+  }
+
+  for (const [, bDef] of Object.entries(blocks || {})) {
+    inspectVarList(bDef && bDef.vars);
+  }
+  inspectVarList(vars);
+  return used;
+}
+
+function buildUdtLines(udtName, fields) {
+  const lines = [
+    `TYPE "${udtName}"`,
+    'VERSION : 0.1',
+    '   STRUCT'
+  ];
+  for (const f of fields || []) {
+    const tiaType = mapTiaType(f.type);
+    const formatted = formatTiaStartValue(f.type, f.startValue);
+    const initStr = formatted !== null ? ` := ${formatted}` : '';
+    lines.push(`      ${f.name} : ${tiaType}${initStr};`);
+  }
+  lines.push('   END_STRUCT;');
+  lines.push('END_TYPE');
+  return lines;
 }
 
 function buildSingleBlockLines({ name, kind, description, author, today, vars, code, globalCallNames }) {
@@ -93,8 +143,8 @@ function buildSingleBlockLines({ name, kind, description, author, today, vars, c
     'VERSION : 0.1'
   ];
 
-  // Im TIA Portal dürfen nur FBs Startwerte in VAR_INPUT/VAR_OUTPUT haben (FCs nur in VAR CONSTANT)
   const sectionOrder = [
+    // Im TIA Portal dürfen nur FBs Startwerte in VAR_INPUT/VAR_OUTPUT haben (FCs nur in VAR CONSTANT)
     { key: 'Input', header: '   VAR_INPUT', allowInit: kind === 'FB' },
     { key: 'Output', header: '   VAR_OUTPUT', allowInit: kind === 'FB' },
     { key: 'InOut', header: '   VAR_IN_OUT', allowInit: false },
@@ -118,7 +168,7 @@ function buildSingleBlockLines({ name, kind, description, author, today, vars, c
         if (formatted !== null) {
           initStr = ` := ${formatted}`;
         } else if (sec.key === 'Constant') {
-          initStr = v.type === 'Bool' ? ' := FALSE' : v.type === 'Real' ? ' := 0.0' : ' := 0';
+          initStr = v.type === 'Bool' ? ' := FALSE' : v.type === 'Real' ? ' := 0.0' : v.type === 'Time' ? ' := T#0ms' : ' := 0';
         }
       }
       lines.push(`      ${v.name} : ${tiaType}${initStr};`);
@@ -153,7 +203,7 @@ function buildInstanceDbLines(dbVar) {
 
 /**
  * Erzeugt eine vollständige .scl-Quelldatei für Siemens TIA Portal (Externe Quellen),
- * inklusive aller Hilfsbausteine (blocks) und Einzelinstanz-DBs (InstanceDB).
+ * inklusive verwendeter PLC-Datentypen (udts), Hilfsbausteine (blocks) und Einzelinstanz-DBs.
  */
 export function generateTiaSclSource({
   blockName = 'SclBaustein',
@@ -162,7 +212,8 @@ export function generateTiaSclSource({
   author = 'SCL Lernwerkstatt',
   vars = [],
   code = '',
-  blocks = {}
+  blocks = {},
+  udts = {}
 }) {
   const safeName = toPascalCase(blockName);
   const hasStatic = vars.some((v) => v.section === 'Static');
@@ -181,6 +232,12 @@ export function generateTiaSclSource({
 
   const sections = [];
 
+  // 0. Alle verwendeten PLC-Datentypen (TYPE ... END_TYPE) ganz oben ausgeben
+  for (const udtName of collectUsedUdts(vars, blocks, udts)) {
+    sections.push(buildUdtLines(udtName, udts[udtName]).join('\r\n'));
+  }
+
+  // 1. Alle Hilfsbausteine (FC / FB) vor dem Hauptbaustein ausgeben
   for (const [bName, bDef] of blockEntries) {
     const bKind = bDef.kind === 'FB' ? 'FB' : 'FC';
     sections.push(
@@ -197,10 +254,12 @@ export function generateTiaSclSource({
     );
   }
 
+  // 2. Einzelinstanz-DBs (nach den FBs, vor dem aufrufenden Baustein)
   for (const dbVar of instanceDbs) {
     sections.push(buildInstanceDbLines(dbVar).join('\r\n'));
   }
 
+  // 3. Hauptbaustein
   sections.push(
     buildSingleBlockLines({
       name: safeName,
@@ -229,5 +288,6 @@ export function downloadSclFile(fileName, content) {
   a.href = url;
   a.download = fileName;
   a.click();
-  URL.revokeObjectURL(url);
+  // Verzögert freigeben – Firefox/Safari brechen den Download sonst teilweise ab
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

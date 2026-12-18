@@ -517,7 +517,7 @@ test('Alle Aufgaben aller Lektionen (1–16): Musterlösung besteht Tests & hat 
       for (const r of results) {
         assert.equal(r.ok, true, `Lektion ${lesson.id} Aufgabe ${task.id}: ${r.message}`);
       }
-      const plc = new SclPlc(task.vars, task.solution, task.blocks || {});
+      const plc = new SclPlc(task.vars, task.solution, task.blocks || {}, [], task.udts || {});
       const warnings = checkStyleguide(task.vars, plc.ast, task.blocks || {});
       assert.deepEqual(
         warnings,
@@ -743,7 +743,7 @@ test('Sicherheitsnetz (Update 11c): Alle Musterlösungen, übersetzbare Startcod
   for (const lesson of LESSONS) {
     for (const task of lesson.tasks || []) {
       assert.doesNotThrow(
-        () => new SclPlc(task.vars, task.solution, task.blocks || {}),
+        () => new SclPlc(task.vars, task.solution, task.blocks || {}, [], task.udts || {}),
         `Musterlösung von ${task.id} muss fehlerfrei übersetzen`
       );
       if (task.starterCode && !task.starterCode.includes('___')) {
@@ -756,7 +756,7 @@ test('Sicherheitsnetz (Update 11c): Alle Musterlösungen, übersetzbare Startcod
         }
         if (syntaxOk) {
           assert.doesNotThrow(
-            () => new SclPlc(task.vars, task.starterCode, task.blocks || {}),
+            () => new SclPlc(task.vars, task.starterCode, task.blocks || {}, [], task.udts || {}),
             `Übersetzbarer Startcode von ${task.id} muss weiterhin fehlerfrei übersetzen`
           );
         }
@@ -875,7 +875,7 @@ test('Sicherheitsnetz (Update 11c): Alle Musterlösungen, übersetzbare Startcod
 
   for (const entry of REFERENCE_ENTRIES) {
     assert.doesNotThrow(
-      () => new SclPlc(refVars, entry.ex, refBlocks, refGlobals),
+      () => new SclPlc(refVars.concat(entry.vars || []), entry.ex, refBlocks, refGlobals, entry.udts || {}),
       `Nachschlage-Beispiel '${entry.cmd}' muss fehlerfrei übersetzen`
     );
   }
@@ -1181,4 +1181,344 @@ test('Fehler melden: direktes Absenden an Google (formResponse, Datum getrennt)'
   assert.equal(r.body.get('entry.5_year'), '2026');
   assert.equal(r.body.get('entry.5_month'), '3');
   assert.equal(r.body.get('entry.5_day'), '7');
+});
+
+test("':=' in Bedingungen wird verständlich gemeldet (statt 'fehlt THEN')", () => {
+  for (const [src, kw] of [
+    ['IF #a := 1 THEN\n#b := TRUE;\nEND_IF;', 'IF'],
+    ['IF #a = 0 THEN\n#b := TRUE;\nELSIF #a := 1 THEN\n#b := FALSE;\nEND_IF;', 'ELSIF'],
+    ['WHILE #a := 1 DO\nEND_WHILE;', 'WHILE']
+  ]) {
+    assert.throws(() => parseScl(src), (e) => e.message.includes(`${kw}-Bedingung wird verglichen`) && !e.message.includes('THEN'));
+  }
+});
+test('UDT (Update 19A): Felder lesen & schreiben inkl. Startwerte und Bool = 1/0', () => {
+  const udts = {
+    typMotor: [
+      { name: 'laeuft', type: 'Bool' },
+      { name: 'drehzahl', type: 'Int', startValue: 100 },
+      { name: 'temperatur', type: 'Real', startValue: 22.5 }
+    ]
+  };
+  const vars = [
+    { section: 'Static', name: 'statMotor', type: '"typMotor"' },
+    { section: 'Temp', name: 'tempDrehzahl', type: 'Int' },
+    { section: 'Output', name: 'outLaeuft', type: 'Bool' },
+    { section: 'Output', name: 'outDrehzahl', type: 'Int' },
+    { section: 'Output', name: 'outTemp', type: 'Real' }
+  ];
+  const code = `
+    #statMotor.laeuft := 1;
+    #tempDrehzahl := #statMotor.drehzahl + 10;
+    #statMotor.drehzahl := #tempDrehzahl;
+    #outLaeuft := #statMotor.laeuft;
+    #outDrehzahl := #statMotor.drehzahl;
+    #outTemp := #statMotor.temperatur;
+  `;
+  const plc = new SclPlc(vars, code, {}, [], udts);
+  plc.step();
+  assert.equal(plc.getValue('outLaeuft'), true);
+  assert.equal(plc.getValue('outDrehzahl'), 110);
+  assert.equal(plc.getValue('outTemp'), 22.5);
+});
+
+test('UDT (Update 19A): Array of Struct mit FOR-Schleife und konstantem Index in IF', () => {
+  const udts = {
+    typMotor: [
+      { name: 'laeuft', type: 'Bool' },
+      { name: 'temperatur', type: 'Real', startValue: 20.0 }
+    ]
+  };
+  const vars = [
+    { section: 'Input', name: 'freigabe', type: 'Bool', startValue: true },
+    { section: 'Constant', name: 'MAX_TEMP', type: 'Real', startValue: 75.0 },
+    { section: 'Static', name: 'statMotoren', type: 'Array[0..2] of "typMotor"' },
+    { section: 'Temp', name: 'tempI', type: 'Int' },
+    { section: 'Output', name: 'alleAn', type: 'Bool' },
+    { section: 'Output', name: 'alarmHeiss', type: 'Bool' }
+  ];
+  const code = `
+    FOR #tempI := 0 TO 2 DO
+      #statMotoren[#tempI].laeuft := #freigabe;
+    END_FOR;
+    #statMotoren[2].temperatur := 82.5;
+    #alleAn := #statMotoren[0].laeuft AND #statMotoren[1].laeuft AND #statMotoren[2].laeuft;
+    IF #statMotoren[2].temperatur > #MAX_TEMP THEN
+      #alarmHeiss := TRUE;
+    END_IF;
+  `;
+  const plc = new SclPlc(vars, code, {}, [], udts);
+  plc.step();
+  assert.equal(plc.getValue('alleAn'), true);
+  assert.equal(plc.getValue('alarmHeiss'), true);
+});
+
+test('UDT (Update 19A): Ganze Struktur kopieren erzeugt echte tiefe Kopie', () => {
+  const udts = {
+    typMotor: [
+      { name: 'laeuft', type: 'Bool' },
+      { name: 'drehzahl', type: 'Int', startValue: 0 }
+    ]
+  };
+  const vars = [
+    { section: 'Static', name: 'statMotorA', type: '"typMotor"' },
+    { section: 'Static', name: 'statMotorB', type: '"typMotor"' },
+    { section: 'Output', name: 'drehzahlA', type: 'Int' },
+    { section: 'Output', name: 'drehzahlB', type: 'Int' }
+  ];
+  const code = `
+    #statMotorA.drehzahl := 1500;
+    #statMotorB := #statMotorA;
+    #statMotorA.drehzahl := 500;
+    #drehzahlA := #statMotorA.drehzahl;
+    #drehzahlB := #statMotorB.drehzahl;
+  `;
+  const plc = new SclPlc(vars, code, {}, [], udts);
+  plc.step();
+  assert.equal(plc.getValue('drehzahlA'), 500);
+  assert.equal(plc.getValue('drehzahlB'), 1500);
+});
+
+test('UDT (Update 19A): Temp-Struktur wird jeden Zyklus auf Startwerte zurückgesetzt', () => {
+  const udts = {
+    typMotor: [
+      { name: 'drehzahl', type: 'Int', startValue: 50 }
+    ]
+  };
+  const vars = [
+    { section: 'Input', name: 'aendern', type: 'Bool', startValue: true },
+    { section: 'Temp', name: 'tempMotor', type: '"typMotor"' },
+    { section: 'Output', name: 'erg', type: 'Int' }
+  ];
+  const code = `
+    IF #aendern THEN
+      #tempMotor.drehzahl := 999;
+    END_IF;
+    #erg := #tempMotor.drehzahl;
+  `;
+  const plc = new SclPlc(vars, code, {}, [], udts);
+  plc.step();
+  assert.equal(plc.getValue('erg'), 999);
+
+  plc.setInput('aendern', false);
+  plc.step();
+  assert.equal(plc.getValue('erg'), 50);
+});
+
+test('UDT (Update 19A): Statische Fehler – unbekanntes Feld, Punkt an Nicht-Struktur, unbekannter Typ', () => {
+  const udts = {
+    typMotor: [{ name: 'drehzahl', type: 'Int', startValue: 0 }]
+  };
+  const vars = [
+    { section: 'Static', name: 'statMotor', type: '"typMotor"' },
+    { section: 'Static', name: 'statZahl', type: 'Int' },
+    { section: 'Output', name: 'outInt', type: 'Int' }
+  ];
+
+  // Unbekanntes Feld in Zeile 3
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  // Zeile 2\n  #outInt := #statMotor.drehzal;\nEND_IF;', {}, [], udts),
+    (err) => err.line === 3 && err.message === 'Zeile 3: Der Datentyp "typMotor" hat kein Feld \'drehzal\'.'
+  );
+
+  // Punkt an Nicht-Struktur (schreibend)
+  assert.throws(
+    () => new SclPlc(vars, 'IF FALSE THEN\n  #statZahl.drehzahl := 1;\nEND_IF;', {}, [], udts),
+    (err) => err.line === 2 && /keine Struktur/.test(err.message)
+  );
+
+  // Unbekannter Datentyp in vars (direkt und im Array)
+  assert.throws(
+    () => new SclPlc([{ section: 'Static', name: 'statX', type: '"typGibtsNicht"' }], '', {}, [], udts),
+    /Datentyp "typGibtsNicht".*nicht bekannt/
+  );
+  assert.throws(
+    () => new SclPlc([{ section: 'Static', name: 'statArr', type: 'Array[0..2] of "typGibtsNicht"' }], '', {}, [], udts),
+    /typGibtsNicht.*nicht bekannt/
+  );
+});
+
+test('UDT (Update 19A): Statische Fehler – verschiedene Strukturtypen, Struktur vs. Skalar, Feld-Typprüfung & Array-Grenzen', () => {
+  const udts = {
+    typMotor: [
+      { name: 'laeuft', type: 'Bool' },
+      { name: 'drehzahl', type: 'Int' },
+      { name: 'temperatur', type: 'Real' }
+    ],
+    typVentil: [
+      { name: 'offen', type: 'Bool' }
+    ]
+  };
+  const vars = [
+    { section: 'Static', name: 'statMotor', type: '"typMotor"' },
+    { section: 'Static', name: 'statVentil', type: '"typVentil"' },
+    { section: 'Static', name: 'statMotoren', type: 'Array[0..2] of "typMotor"' },
+    { section: 'Output', name: 'outInt', type: 'Int' }
+  ];
+
+  // Strukturen verschiedenen Typs zuweisen
+  assert.throws(
+    () => new SclPlc(vars, '#statMotor := #statVentil;', {}, [], udts),
+    (err) => err.line === 1 && /"typMotor".*"typVentil"/.test(err.message)
+  );
+
+  // Struktur an einfachen Typ zuweisen
+  assert.throws(
+    () => new SclPlc(vars, '#outInt := #statMotor;', {}, [], udts),
+    (err) => err.line === 1 && /Struktur vom Typ "typMotor"/.test(err.message)
+  );
+
+  // Einfachen Typ an Struktur zuweisen
+  assert.throws(
+    () => new SclPlc(vars, '#statMotor := 5;', {}, [], udts),
+    (err) => err.line === 1 && /Struktur vom Typ "typMotor"/.test(err.message)
+  );
+
+  // Real -> Int auf Struktur-Feld verboten
+  assert.throws(
+    () => new SclPlc(vars, '#statMotor.drehzahl := #statMotor.temperatur;', {}, [], udts),
+    (err) => err.line === 1 && /REAL_TO_INT/.test(err.message)
+  );
+
+  // Array-Index außerhalb der Grenzen bei Array of "typMotor"
+  assert.throws(
+    () => new SclPlc(vars, '#statMotoren[3].laeuft := TRUE;', {}, [], udts),
+    (err) => err.line === 1 && /Array-Index 3 liegt außerhalb von \[0\.\.2\]/.test(err.message)
+  );
+});
+
+test('Bestandsfunktionen (v29): Bool = 1/0 Vergleich und := in IF/WHILE-Bedingung abgelehnt', () => {
+  const vars = [
+    { section: 'Input', name: 'a', type: 'Bool', startValue: true },
+    { section: 'Output', name: 'erg', type: 'Bool' }
+  ];
+  const plc = new SclPlc(vars, '#erg := (#a = 1);');
+  plc.step();
+  assert.equal(plc.getValue('erg'), true);
+
+  assert.throws(
+    () => new SclPlc(vars, 'IF #a := TRUE THEN\n  #erg := TRUE;\nEND_IF;'),
+    (err) => err.line === 1 && /In der IF-Bedingung wird verglichen, nicht zugewiesen/.test(err.message)
+  );
+  assert.throws(
+    () => new SclPlc(vars, 'WHILE #a := 0 DO\n  #erg := TRUE;\nEND_WHILE;'),
+    (err) => err.line === 1 && /In der WHILE-Bedingung wird verglichen, nicht zugewiesen/.test(err.message)
+  );
+});
+
+test('TIA-Export (Update 19A): TYPE-Block vor FB inkl. Startwerten und Array of "typMotor"', () => {
+  const udts = {
+    typMotor: [
+      { name: 'laeuft', type: 'Bool' },
+      { name: 'drehzahl', type: 'Int', startValue: 0 },
+      { name: 'temperatur', type: 'Real' }
+    ]
+  };
+  const vars = [
+    { section: 'Static', name: 'statMotor', type: '"typMotor"' },
+    { section: 'Static', name: 'statMotoren', type: 'Array[0..2] of "typMotor"' },
+    { section: 'Output', name: 'ok', type: 'Bool' }
+  ];
+  const res = generateTiaSclSource({
+    blockName: 'FbMotoren',
+    vars,
+    code: '#ok := #statMotor.laeuft;',
+    udts
+  });
+
+  const idxType = res.content.indexOf('TYPE "typMotor"');
+  const idxFb = res.content.indexOf('FUNCTION_BLOCK "FbMotoren"');
+  assert.ok(idxType >= 0, 'TYPE "typMotor" muss exportiert werden');
+  assert.ok(idxFb > idxType, 'TYPE "typMotor" muss vor dem FUNCTION_BLOCK stehen');
+  assert.ok(res.content.includes('STRUCT\r\n      laeuft : Bool;\r\n      drehzahl : Int := 0;\r\n      temperatur : Real;\r\n   END_STRUCT;\r\nEND_TYPE'));
+  assert.ok(res.content.includes('statMotor : "typMotor";'));
+  assert.ok(res.content.includes('statMotoren : Array[0..2] of "typMotor";'));
+});
+test('UDT: Aufgabe mit udts läuft über den Testrunner (Verkabelung App)', () => {
+  const task = {
+    id: 'x-udt',
+    udts: { typBand: [{ name: 'laeuft', type: 'Bool' }, { name: 'stoerung', type: 'Bool' }] },
+    vars: [
+      { section: 'Input', name: 'freigabe', type: 'Bool', ui: 'switch' },
+      { section: 'Static', name: 'statBand', type: '"typBand"' },
+      { section: 'Output', name: 'motor', type: 'Bool', ui: 'motor' }
+    ],
+    tests: [{ desc: 'Freigabe → Motor', steps: [{ inputs: { freigabe: true }, cycles: 1, expect: { motor: true } }] }]
+  };
+  const ok = runTaskTests(task, '#statBand.laeuft := #freigabe AND NOT #statBand.stoerung;\n#motor := #statBand.laeuft;');
+  assert.ok(ok.every((r) => r.ok), JSON.stringify(ok));
+  const exp = generateTiaSclSource({ blockName: 'FbBand', vars: task.vars, code: '#motor := #statBand.laeuft;', udts: task.udts });
+  assert.ok(exp.content.startsWith('TYPE "typBand"'));
+});
+
+test('Code-Review v33: TIA-nahe Prüfungen in Lexer, Parser und Runtime', () => {
+  const vars = [
+    { section: 'Input', name: 'x', type: 'Int' },
+    { section: 'Input', name: 'r', type: 'Real' },
+    { section: 'Constant', name: 'K', type: 'Int', startValue: 3 },
+    { section: 'Static', name: 'statMotor', type: 'Bool' },
+    { section: 'Static', name: 'instTon', type: 'TON' },
+    { section: 'Output', name: 'q', type: 'Bool' },
+    { section: 'Output', name: 'n', type: 'Int' },
+    { section: 'Output', name: 't', type: 'Time' }
+  ];
+  const bad = [
+    ['(* offen\n#q := TRUE;', /nicht mit '\*\)' geschlossen/],
+    ['#n := REAL_TO_INT(10.);', /Schreibe 10\.0/],
+    ['#instTon(IN := TRUE, PT := T#1s2s);', /von groß nach klein/],
+    ['#q := 10 < #x < 20;', /Zwei Vergleiche hintereinander/],
+    ['CASE #x OF 20..10: #q := TRUE; ELSE #q := FALSE; END_CASE;', /kleinere Zahl zuerst/],
+    ['IF #x THEN #q := TRUE; END_IF;', /IF-Bedingung muss TRUE oder FALSE/],
+    ['CASE #r OF 1: #q := TRUE; ELSE #q := FALSE; END_CASE;', /CASE braucht eine ganze Zahl/],
+    ['FOR #K := 0 TO 2 DO #q := TRUE; END_FOR;', /Konstante '#K' kann keine Zählvariable/],
+    ['EXIT;', /nur innerhalb einer FOR-, WHILE- oder REPEAT-Schleife/]
+  ];
+  for (const [code, re] of bad) assert.throws(() => new SclPlc(vars, code), re, code);
+  assert.throws(() => new SclPlc([{ section: 'Static', name: 'a', type: 'Array[5..2] of Int' }], ''), /untere Array-Grenze zuerst/);
+
+  // TIA ist nicht case-sensitiv
+  const p1 = new SclPlc(vars, '#statmotor := TRUE;\n#Q := #STATMOTOR;');
+  p1.step();
+  assert.equal(p1.getValue('q'), true);
+  // T#1m_30s ist gültig
+  const p2 = new SclPlc(vars, '#instTon(IN := FALSE, PT := T#1m_30s);\n#t := #instTon.PT;');
+  p2.step();
+  assert.equal(p2.getValue('t'), 90000);
+  // REAL_TO_INT rundet bei ,5 zur geraden Zahl (IEEE 754 wie im TIA Portal)
+  for (const [inp, exp] of [[2.5, 2], [3.5, 4], [-2.5, -2], [2.4, 2], [2.6, 3]]) {
+    const p3 = new SclPlc(vars, `#n := REAL_TO_INT(${inp < 0 ? `-${-inp}` : inp});`);
+    p3.step();
+    assert.equal(p3.getValue('n'), exp, `REAL_TO_INT(${inp})`);
+  }
+});
+
+test('Code-Review v33: Styleguide meldet Timer im CASE/Schleife, Export behält Unterstriche', () => {
+  const vars = [
+    { section: 'Input', name: 'x', type: 'Int' },
+    { section: 'Static', name: 'instTon', type: 'TON' },
+    { section: 'Constant', name: 'ZEIT', type: 'Time' },
+    { section: 'Temp', name: 'tempI', type: 'Int' },
+    { section: 'Output', name: 'q', type: 'Bool' }
+  ];
+  const plc = new SclPlc(vars, 'CASE #x OF 1: #instTon(IN := TRUE, PT := T#1s); ELSE #q := FALSE; END_CASE;');
+  assert.ok(checkStyleguide(vars, plc.ast, {}).some((w) => /innerhalb eines CASE/.test(w)));
+  const plc2 = new SclPlc(vars, 'FOR #tempI := 0 TO 1 DO #instTon(IN := TRUE, PT := T#1s); END_FOR;');
+  assert.ok(checkStyleguide(vars, plc2.ast, {}).some((w) => /innerhalb einer Schleife/.test(w)));
+
+  assert.equal(toPascalCase('FB_Foerderband'), 'FB_Foerderband');
+  const exp = generateTiaSclSource({ blockName: 'Fc_Test', vars, code: '(* instTon( *) #q := TRUE;' });
+  assert.ok(exp.content.includes('ZEIT : Time := T#0ms;'));
+});
+
+test('Code-Review v33: Autovervollständigung kennt Felder von PLC-Datentypen', () => {
+  const ctx = {
+    vars: [
+      { section: 'Static', name: 'statMotor', type: '"typMotor"' },
+      { section: 'Static', name: 'statMotoren', type: 'Array[0..2] of "typMotor"' }
+    ],
+    udts: { typMotor: [{ name: 'laeuft', type: 'Bool' }, { name: 'temperatur', type: 'Real' }] }
+  };
+  assert.deepEqual(getCompletions('#statMotor.', 11, ctx).map((c) => c.label), ['laeuft', 'temperatur']);
+  const t = '#statMotoren[#tempI].te';
+  assert.deepEqual(getCompletions(t, t.length, ctx).map((c) => c.label), ['temperatur']);
 });

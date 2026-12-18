@@ -20,7 +20,7 @@ import {
   DEFAULT_PLAYGROUND_CODE
 } from './storage.js';
 
-const APP_VERSION = '26';
+const APP_VERSION = '33';
 const root = document.getElementById('appRoot');
 let state = loadState();
 if (!state.checklists) state.checklists = {};
@@ -86,6 +86,7 @@ function openCopyFallbackDialog(title, reportText) {
     dlg.close();
     dlg.remove();
   };
+  dlg.addEventListener('close', () => dlg.remove());
   dlg.showModal();
   ta.focus();
   ta.select();
@@ -112,7 +113,7 @@ function copyProblemReport({ title, reportText, successMsg, statusContainer }) {
 }
 
 // Dialog für TIA-Portal-Export (.scl) – inkl. task.blocks & InstanceDB
-function openTiaExportDialog({ defaultName, description, vars, code, blocks = {} }) {
+function openTiaExportDialog({ defaultName, description, vars, code, blocks = {}, udts = {} }) {
   const existing = document.getElementById('tiaExportDialog');
   if (existing) existing.remove();
 
@@ -176,7 +177,8 @@ function openTiaExportDialog({ defaultName, description, vars, code, blocks = {}
       description,
       vars,
       code,
-      blocks
+      blocks,
+      udts
     });
     fileNameEl.textContent = currentResult.fileName;
     previewEl.textContent = currentResult.content;
@@ -196,12 +198,17 @@ function openTiaExportDialog({ defaultName, description, vars, code, blocks = {}
     updatePreview();
     downloadSclFile(currentResult.fileName, currentResult.content);
   };
+  dlg.addEventListener('close', () => dlg.remove());
 
   dlg.showModal();
 }
 
 // Navigation
 document.getElementById('btnHome').onclick = () => showHome();
+// Logo ist ein div mit role="button": auch per Enter/Leertaste bedienbar
+document.getElementById('btnHome').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showHome(); }
+});
 document.querySelectorAll('.nav-btn').forEach((b) => {
   b.onclick = () => {
     if (b.dataset.view === 'home') showHome();
@@ -514,7 +521,7 @@ function showLesson(lessonId, taskIndex = 0) {
       plc = null;
     },
     {
-      getContext: () => ({ vars: task.vars, globals: [], blocks: taskBlocks }),
+      getContext: () => ({ vars: task.vars, globals: [], blocks: taskBlocks, udts: task.udts || {} }),
       showToolbar: true
     }
   );
@@ -527,7 +534,7 @@ function showLesson(lessonId, taskIndex = 0) {
   function compile() {
     stopPlc();
     try {
-      plc = new SclPlc(task.vars, editor.getValue(), taskBlocks);
+      plc = new SclPlc(task.vars, editor.getValue(), taskBlocks, [], task.udts || {});
       for (const [k, v] of Object.entries(inputState)) plc.setInput(k, v);
       const warnings = checkStyleguide(task.vars, plc.ast, taskBlocks);
       editor.setErrorLine(null);
@@ -584,7 +591,8 @@ function showLesson(lessonId, taskIndex = 0) {
       description: taskHeading,
       vars: task.vars,
       code: editor.getValue(),
-      blocks: taskBlocks
+      blocks: taskBlocks,
+      udts: task.udts || {}
     });
   };
 

@@ -47,7 +47,7 @@ export const lesson03 = {
       hint1: 'Die Umwandlung von Real nach Int heißt REAL_TO_INT(...).',
       hint2: 'Schreibe: #anzeigeInt := REAL_TO_INT(#temperaturReal);',
       solution: `// Kommazahl auf ganze Zahl runden\n#anzeigeInt := REAL_TO_INT(#temperaturReal);`,
-      praise: 'Perfekt! REAL_TO_INT rundet kaufmännisch auf die nächste ganze Zahl.',
+      praise: 'Perfekt! REAL_TO_INT rundet auf die nächste ganze Zahl – genau bei ,5 wie im TIA Portal zur geraden Zahl (2.5 → 2, 3.5 → 4).',
       tests: [
         { desc: '23.6 → 24', steps: [{ inputs: { temperaturReal: 23.6 }, cycles: 1, expect: { anzeigeInt: 24 } }] },
         { desc: '18.2 → 18', steps: [{ inputs: { temperaturReal: 18.2 }, cycles: 1, expect: { anzeigeInt: 18 } }] }

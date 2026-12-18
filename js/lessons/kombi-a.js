@@ -2,35 +2,39 @@ export const KOMBI_A = {
   3: [
     {
       id: '3-4',
-      level: 'Aufgabe 4 (Kombi – Analogwert & Betriebslampe)',
+      level: 'Aufgabe 4 (Kombi – Analogwert in Prozent & gerundet)',
       prompt:
-        'Du kombinierst: Datentypen & Umwandlung (L 3) + Zuweisung & Styleguide-Namen (L 1, L 2).\n' +
-        'Ein Drucksensor liefert den Analog-Rohwert #rohwert (Int). Wandle #rohwert mit INT_TO_REAL in die Temp-Variable #tempWertReal (Real) um und gib sie auf #anzeige aus. Schalte außerdem die grüne Lampe #lampeBereit über den Schalter #freigabe.',
+        'Du kombinierst: Datentypen & Umwandlung in BEIDE Richtungen (L 3) + Zuweisung & Styleguide-Namen (L 1, L 2).\\n' +
+        'Ein Füllstandssensor liefert den Analog-Rohwert #rohwert (Int, 0 bis 27648). Rechne ihn in Prozent um: Wandle #rohwert mit INT_TO_REAL in eine Kommazahl um, multipliziere mit #PROZENT_MAX (100.0) und teile durch #ROHWERT_MAX (27648.0). Speichere das Ergebnis in #tempProzent und gib es auf #fuellstandProzent (Real, mit Nachkommastellen) aus. Für die einfache Anzeige am Bedienpanel gibst du den Wert zusätzlich mit REAL_TO_INT gerundet auf #fuellstandGerundet (Int) aus. Schalte außerdem die grüne Lampe #lampeBereit über den Schalter #freigabe.',
       vars: [
-        { section: 'Input', name: 'rohwert', type: 'Int', startValue: 13824, ui: 'number' },
+        { section: 'Input', name: 'rohwert', type: 'Int', startValue: 10000, ui: 'number' },
         { section: 'Input', name: 'freigabe', type: 'Bool', ui: 'switch' },
-        { section: 'Temp', name: 'tempWertReal', type: 'Real' },
-        { section: 'Output', name: 'anzeige', type: 'Real', ui: 'display' },
+        { section: 'Constant', name: 'ROHWERT_MAX', type: 'Real', startValue: 27648.0 },
+        { section: 'Constant', name: 'PROZENT_MAX', type: 'Real', startValue: 100.0 },
+        { section: 'Temp', name: 'tempProzent', type: 'Real' },
+        { section: 'Output', name: 'fuellstandProzent', type: 'Real', ui: 'display' },
+        { section: 'Output', name: 'fuellstandGerundet', type: 'Int', ui: 'display' },
         { section: 'Output', name: 'lampeBereit', type: 'Bool', ui: 'lamp-green' }
       ],
-      starterCode: `// 1. #rohwert mit INT_TO_REAL in #tempWertReal umwandeln\n// 2. #tempWertReal an #anzeige zuweisen\n// 3. #lampeBereit über #freigabe schalten\n`,
-      hint1: 'Weißt du noch aus Lektion 1 und 2? Links von := steht das Ziel, Temp-Variablen (temp...) sind Zwischenspeicher und jeder Ausgang wird nur einmal beschrieben.',
-      hint2: '#tempWertReal := INT_TO_REAL(#rohwert);\n#anzeige := #tempWertReal;\n#lampeBereit := #freigabe;',
-      solution: `// Analog-Rohwert in Real umwandeln und über Temp-Variable ausgeben\n#tempWertReal := INT_TO_REAL(#rohwert);\n#anzeige := #tempWertReal;\n// Bereitschaftslampe direkt schalten\n#lampeBereit := #freigabe;`,
-      praise: 'Klasse! Du hast Datentyp-Umwandlung, Temp-Zwischenspeicher und saubere Zuweisung sicher miteinander verbunden.',
+      starterCode: `// 1. #rohwert mit INT_TO_REAL umwandeln, * #PROZENT_MAX / #ROHWERT_MAX rechnen und in #tempProzent speichern\n// 2. #tempProzent auf #fuellstandProzent ausgeben\n// 3. #tempProzent mit REAL_TO_INT gerundet auf #fuellstandGerundet ausgeben\n// 4. #lampeBereit über #freigabe schalten\n`,
+      hint1: 'Weißt du noch aus Lektion 1 und 2? Links von := steht das Ziel, Temp-Variablen (temp...) sind Zwischenspeicher. Warum überhaupt Real? 10000 * 100 / 27648 = 36,17 % – mit Int wäre schon 10000 * 100 zu groß (Int geht nur bis 32767) und die Nachkommastellen fielen weg. Erst ganz am Ende rundest du für die Anzeige wieder auf eine ganze Zahl.',
+      hint2: '#tempProzent := INT_TO_REAL(#rohwert) * #PROZENT_MAX / #ROHWERT_MAX;\n#fuellstandProzent := #tempProzent;\n#fuellstandGerundet := REAL_TO_INT(#tempProzent);\n#lampeBereit := #freigabe;',
+      solution: `// Analog-Rohwert (0..27648) als Kommazahl in Prozent umrechnen\n#tempProzent := INT_TO_REAL(#rohwert) * #PROZENT_MAX / #ROHWERT_MAX;\n// Genauer Wert mit Nachkommastellen\n#fuellstandProzent := #tempProzent;\n// Für das Bedienpanel auf eine ganze Zahl runden\n#fuellstandGerundet := REAL_TO_INT(#tempProzent);\n// Bereitschaftslampe direkt schalten\n#lampeBereit := #freigabe;`,
+      praise: 'Klasse! Du hast gesehen, wofür man beide Umwandlungen braucht: INT_TO_REAL, damit beim Rechnen keine Nachkommastellen verloren gehen, und REAL_TO_INT, um das Ergebnis am Ende für die Anzeige zu runden.',
       tests: [
         {
-          desc: 'Rohwert 13824 → Anzeige 13824.0, Lampe folgt Freigabe',
+          desc: 'Rohwert 10000 → 36,17 % (gerundet 36), 13824 → 50,0 % (gerundet 50); Lampe folgt Freigabe',
           steps: [
-            { inputs: { rohwert: 13824, freigabe: true }, cycles: 1, expect: { anzeige: 13824.0, lampeBereit: true } },
-            { inputs: { rohwert: 13824, freigabe: false }, cycles: 1, expect: { anzeige: 13824.0, lampeBereit: false } }
+            { inputs: { rohwert: 10000, freigabe: true }, cycles: 1, expect: { fuellstandProzent: 36.169, fuellstandGerundet: 36, lampeBereit: true } },
+            { inputs: { rohwert: 13824, freigabe: false }, cycles: 1, expect: { fuellstandProzent: 50.0, fuellstandGerundet: 50, lampeBereit: false } }
           ]
         },
         {
-          desc: 'Rohwert wechselt von 0 auf 27648 → Anzeige aktualisiert sich',
+          desc: 'Rohwert 20000 → 72,34 % (gerundet 72), 0 → 0 %, 27648 → 100 %',
           steps: [
-            { inputs: { rohwert: 0, freigabe: false }, cycles: 1, expect: { anzeige: 0.0, lampeBereit: false } },
-            { inputs: { rohwert: 27648, freigabe: true }, cycles: 1, expect: { anzeige: 27648.0, lampeBereit: true } }
+            { inputs: { rohwert: 20000, freigabe: false }, cycles: 1, expect: { fuellstandProzent: 72.338, fuellstandGerundet: 72, lampeBereit: false } },
+            { inputs: { rohwert: 0, freigabe: true }, cycles: 1, expect: { fuellstandProzent: 0.0, fuellstandGerundet: 0, lampeBereit: true } },
+            { inputs: { rohwert: 27648, freigabe: true }, cycles: 1, expect: { fuellstandProzent: 100.0, fuellstandGerundet: 100, lampeBereit: true } }
           ]
         }
       ]
@@ -85,11 +89,12 @@ export const KOMBI_A = {
       level: 'Aufgabe 4 (Kombi – Tank-Befüllung mit Füllstandsgrenze)',
       prompt:
         'Du kombinierst: Vergleichen & Rechnen (L 5) + Selbsthaltung mit Öffner (L 4).\n' +
-        'Eine Füllpumpe (#pumpe) läuft über #start, #stopp (Öffner) und #statPumpe in Selbsthaltung. Sobald #fuellstand größer oder gleich #MAX_FUELLSTAND (800 l) ist, schaltet die Pumpe automatisch ab. Berechne #restMenge := #MAX_FUELLSTAND - #fuellstand und schalte #lampeFastVoll ein, wenn #fuellstand größer als #GRENZE_FAST_VOLL (700 l) ist.',
+        'Eine Füllpumpe (#pumpe) läuft über #start, #stopp (Öffner) und #statPumpe in Selbsthaltung. Sobald #fuellstand größer oder gleich #MAX_FUELLSTAND (800 l) ist, schaltet die Pumpe automatisch ab. Berechne #restMenge := #MAX_FUELLSTAND - #fuellstand und schalte #lampeFastVoll ein, wenn #fuellstand größer als #GRENZE_FAST_VOLL (700 l) ist.\n' +
+        'Zum Ausprobieren: Starte die Pumpe und schiebe dann den Füllstand-Regler nach oben – die Simulation füllt den Tank nicht von allein. Bei 800 l muss die Pumpe stehen bleiben.',
       vars: [
         { section: 'Input', name: 'start', type: 'Bool', ui: 'button' },
         { section: 'Input', name: 'stopp', type: 'Bool', startValue: true, ui: 'button-nc' },
-        { section: 'Input', name: 'fuellstand', type: 'Int', startValue: 200, ui: 'number' },
+        { section: 'Input', name: 'fuellstand', type: 'Int', startValue: 200, ui: 'slider', min: 0, max: 1000, step: 10 },
         { section: 'Constant', name: 'MAX_FUELLSTAND', type: 'Int', startValue: 800 },
         { section: 'Constant', name: 'GRENZE_FAST_VOLL', type: 'Int', startValue: 700 },
         { section: 'Static', name: 'statPumpe', type: 'Bool' },

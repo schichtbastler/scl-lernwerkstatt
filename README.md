@@ -6,12 +6,14 @@ Interaktive Lern-App für Siemens TIA Portal SCL – speziell für Praktiker aus
 Diese Lern-App wurde mit Hilfe von künstlicher Intelligenz (Google Gemini und Anthropic Claude) entwickelt und programmiert. Inhalte, Erklärungen und Beispielcode können Fehler enthalten – vor dem Einsatz an einer realen Anlage immer fachlich prüfen. Keine offizielle Anwendung der Siemens AG; „SIMATIC“ und „TIA Portal“ sind Marken der Siemens AG.
 
 ## Aktueller Umfang
-- Vollständiger SCL-Interpreter (zyklische SPS-Ausführung, TON/TOF/TP, CTU/CTD/CTUD, R_TRIG/F_TRIG, NORM_X/SCALE_X, LIMIT/MIN/MAX/ABS/TRUNC, eigene FCs & FBs mit InOut, := und =>, Multiinstanz & Instanz-DB, globale PLC-Variablen "...", IF/ELSIF/ELSE, CASE mit Listen & Bereichen, FOR/WHILE/REPEAT/EXIT, REGION/END_REGION, Arrays, Endlosschleifen-Schutz)
-- Direkter TIA-Portal-Export als `.scl`-Quelldatei (inkl. NF003-Bausteinkopf, Hilfsbausteinen und Instanz-DBs)
+- Vollständiger SCL-Interpreter (zyklische SPS-Ausführung, TON/TOF/TP, CTU/CTD/CTUD, R_TRIG/F_TRIG, NORM_X/SCALE_X, LIMIT/MIN/MAX/ABS/TRUNC, eigene FCs & FBs mit InOut, := und =>, Multiinstanz & Instanz-DB, globale PLC-Variablen "...", IF/ELSIF/ELSE, CASE mit Listen & Bereichen, FOR/WHILE/REPEAT/EXIT, REGION/END_REGION, Arrays, PLC-Datentypen (Strukturen, auch als Array), Endlosschleifen-Schutz; TIA-nahe Prüfungen wie Bool-Bedingungen, Groß-/Kleinschreibung egal, REAL_TO_INT mit IEEE-Rundung)
+- Direkter TIA-Portal-Export als `.scl`-Quelldatei (inkl. NF003-Bausteinkopf, PLC-Datentypen als TYPE-Block, Hilfsbausteinen und Instanz-DBs)
 - Siemens S7-1200/1500 Styleguide-Prüfung (gelbe Hinweise)
+- Schaltbilder zu den Lektionen mit Umschalter zwischen KOP und FUP
+- Verständliche Testmeldungen (welcher Schritt, welche Eingänge, welcher Ausgang falsch) und „Fehler melden“ direkt aus der App (Google Formular)
 - Virtuelles Bedienfeld (Taster, Schalter, Lichtschranke, Schieberegler, Lampen, Motor, animiertes Förderband, Tank, Zähleranzeige)
 - Freie Spielwiese mit Bausteinschnittstellen-Editor & globaler PLC-Variablentabelle sowie vollständiges, durchsuchbares Nachschlagewerk
-- Alle 16 Lektionen: 15 Programmier-Lektionen (45 Aufgaben mit automatischen Tests, inkl. Fehlersuche & Factory I/O Projekt) + Lektion 14 als Praxis-Leitfaden mit Checkliste für TIA Portal, PLCSIM und Factory I/O
+- 19 Lektionen mit 71 Aufgaben und automatischen Tests (inkl. Fehlersuche, Kombi-Aufgaben zum Verbinden mehrerer Themen, Ampel- und Factory-I/O-Assembler-Projekt, Arrays und PLC-Datentypen) + Lektion 14 als Praxis-Leitfaden mit Checkliste für TIA Portal, PLCSIM und Factory I/O
 - Lernfortschritt wird im Browser gespeichert und kann als Datei gesichert und wiederhergestellt werden
 
 ## 1. Kostenlos auf GitHub Pages veröffentlichen (für HTTPS & App-Installation)
@@ -71,4 +73,4 @@ Falls Node.js (ab Version 18) installiert ist, im Projektordner ausführen:
 ```bash
 node --test tests/interpreter.test.js
 ```
-Der Test prüft den kompletten Interpreter, REGION-Blöcke, den TIA-Export sowie **alle 45 Aufgaben aus Lektion 1–16** auf bestandene Aufgabentests und 0 Styleguide-Warnungen. Der Ordner `tests` wird für die App selbst nicht benötigt.
+Der Test prüft den kompletten Interpreter, REGION-Blöcke, den TIA-Export sowie **alle 71 Aufgaben aus Lektion 1–19** auf bestandene Aufgabentests und 0 Styleguide-Warnungen. Der Ordner `tests` wird für die App selbst nicht benötigt.

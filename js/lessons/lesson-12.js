@@ -6,7 +6,7 @@ export const lesson12 = {
     <p>Herzlichen Glückwunsch – du bist im <strong>Abschlussprojekt</strong> angekommen! Hier verbindest du alle Bausteine aus den Lektionen 1 bis 11 zu einer echten Verpackungsanlage:</p>
     <ul>
       <li><strong>1. Automatik-Freigabe:</strong> Selbsthaltung mit <code>#start</code> (Schließer), <code>#stopp</code> (Öffner) und Sperre, wenn die Kiste voll ist (<code>NOT #instZaehler.Q</code>).</li>
-      <li><strong>2. Teilezählung:</strong> <code>#instZaehler</code> (CTU) zählt Teile an <code>#lichtschranke</code> bis <code>#KISTE_MAX</code> (5 Stück). Mit <code>#quittieren</code> wird der Zähler genullt.</li>
+      <li><strong>2. Teilezählung:</strong> <code>#instZaehler</code> (CTU) zählt Teile an <code>#lichtschranke</code> bis <code>#KISTE_MAX</code> (in Aufgabe 2 sind es 3, in Aufgabe 3 dann 5 Stück). Mit <code>#quittieren</code> wird der Zähler genullt.</li>
       <li><strong>3. Nachlauf:</strong> <code>#instNachlauf</code> (TOF, <code>T#2s</code>) hält das <code>#foerderband</code> nach dem Abschalten der Freigabe noch 2 Sekunden in Bewegung, damit das letzte Teil sauber in die Kiste fällt.</li>
     </ul>
   `,

@@ -33,9 +33,15 @@ const BUILTIN_FUNCS = {
 
 const SCALAR_TYPES = new Set(['Bool', 'Int', 'DInt', 'Real', 'Time']);
 
+function parseUdtType(type) {
+  if (typeof type !== 'string') return null;
+  const m = /^"([^"]+)"$/.exec(type.trim());
+  return m ? m[1] : null;
+}
+
 function parseArrayType(type) {
   if (typeof type !== 'string' || !type.startsWith('Array[')) return null;
-  const m = /^Array\[(-?\d+)\.\.(-?\d+)\]\s+of\s+(\w+)$/i.exec(type);
+  const m = /^Array\[(-?\d+)\.\.(-?\d+)\]\s+of\s+("[^"]+"|\w+)$/i.exec(type);
   if (!m) return null;
   return {
     low: parseInt(m[1], 10),
@@ -53,6 +59,14 @@ function getConstantInt(node) {
   return null;
 }
 
+// TIA Portal (IEEE 754): bei genau .5 wird zur geraden Zahl gerundet – 2.5 → 2, 3.5 → 4, -2.5 → -2
+function roundHalfEven(x) {
+  const f = Math.floor(x);
+  const diff = x - f;
+  if (Math.abs(diff - 0.5) < 1e-9) return f % 2 === 0 ? f : f + 1;
+  return Math.round(x);
+}
+
 function isZeroLiteral(node) {
   if (!node) return false;
   if (node.type === 'Literal' && (node.dataType === 'Int' || node.dataType === 'Real')) {
@@ -64,23 +78,42 @@ function isZeroLiteral(node) {
   return false;
 }
 
-export function defaultValueFor(type, startValue, blocks = {}) {
-  if (type.startsWith('Array[')) {
+function createUdtInstance(udtName, udts) {
+  const fieldDefs = (udts && udts[udtName]) || [];
+  const fields = {};
+  for (const f of fieldDefs) {
+    fields[f.name] = defaultValueFor(f.type, f.startValue);
+  }
+  return { __udt: udtName, fields };
+}
+
+function cloneUdtInstance(inst) {
+  return { __udt: inst.__udt, fields: { ...inst.fields } };
+}
+
+export function defaultValueFor(type, startValue, blocks = {}, udts = {}) {
+  if (typeof type === 'string' && type.startsWith('Array[')) {
     const arr = parseArrayType(type);
     if (!arr) return { low: 0, high: 0, elemType: 'Int', items: [0] };
     const items = [];
-    for (let i = arr.low; i <= arr.high; i++) items.push(defaultValueFor(arr.elemType, undefined, blocks));
+    for (let i = arr.low; i <= arr.high; i++) {
+      items.push(defaultValueFor(arr.elemType, undefined, blocks, udts));
+    }
     return { low: arr.low, high: arr.high, elemType: arr.elemType, items };
+  }
+  const udtName = parseUdtType(type);
+  if (udtName && udts && udts[udtName]) {
+    return createUdtInstance(udtName, udts);
   }
   if (FB_TYPES.has(type)) {
     return createFbInstance(type);
   }
   if (blocks && blocks[type] && blocks[type].kind === 'FB') {
-    const subPlc = new SclPlc(blocks[type].vars, blocks[type].code, blocks);
+    const subPlc = new SclPlc(blocks[type].vars, blocks[type].code, blocks, [], udts);
     return { __customFb: type, plc: subPlc };
   }
   if (startValue !== undefined && startValue !== '' && startValue !== null) {
-    if (type === 'Bool') return startValue === true || String(startValue).toLowerCase() === 'true';
+    if (type === 'Bool') return startValue === true || startValue === 1 || String(startValue).toLowerCase() === 'true' || String(startValue) === '1';
     if (type === 'Int' || type === 'DInt') return parseInt(startValue, 10) || 0;
     if (type === 'Real') return parseFloat(startValue) || 0.0;
     if (type === 'Time') {
@@ -144,11 +177,13 @@ export class SclPlc {
    * @param {string} source
    * @param {Record<string, {kind:'FC'|'FB', vars:Array, code:string}>} blocks
    * @param {Array<{name:string, section?:string, type:string, address?:string, startValue?:any}>} globals
+   * @param {Record<string, Array<{name:string, type:string, startValue?:any}>>} udts
    */
-  constructor(vars, source, blocks = {}, globals = []) {
+  constructor(vars, source, blocks = {}, globals = [], udts = {}) {
     this.varDefs = vars.map((v) => ({ ...v }));
     this.blocks = blocks || {};
     this.globalDefs = (globals || []).map((g) => ({ ...g }));
+    this.udts = udts || {};
     this.varMap = new Map();
     this.globalMap = new Map();
     const declared = new Set();
@@ -159,9 +194,66 @@ export class SclPlc {
     for (const g of this.globalDefs) {
       this.globalMap.set(g.name, g);
     }
+    this._validateVarDefs();
     this.ast = parseScl(source, declared);
     this._validateProgram(this.ast.body);
     this.reset();
+  }
+
+  _validateVarDefs() {
+    for (const v of this.varDefs) {
+      const t = v.type;
+      if (SCALAR_TYPES.has(t) || FB_TYPES.has(t)) continue;
+      if (this.blocks[t] && this.blocks[t].kind === 'FB') continue;
+
+      const udtName = parseUdtType(t);
+      if (udtName) {
+        if (!Array.isArray(this.udts[udtName])) {
+          throw new SclError(
+            `Zeile 1: Der Datentyp "${udtName}" für '#${v.name}' ist nicht bekannt.`,
+            1
+          );
+        }
+        continue;
+      }
+
+      const arrInfo = parseArrayType(t);
+      if (arrInfo) {
+        if (arrInfo.low > arrInfo.high) {
+          throw new SclError(
+            `Zeile 1: Bei '#${v.name}' muss die untere Array-Grenze zuerst stehen: Array[${arrInfo.high}..${arrInfo.low}].`,
+            1
+          );
+        }
+        if (SCALAR_TYPES.has(arrInfo.elemType)) continue;
+        const elemUdt = parseUdtType(arrInfo.elemType);
+        if (elemUdt && Array.isArray(this.udts[elemUdt])) continue;
+        throw new SclError(
+          `Zeile 1: Der Element-Datentyp ${arrInfo.elemType} in '#${v.name}' ist nicht bekannt.`,
+          1
+        );
+      }
+
+      throw new SclError(
+        `Zeile 1: Der Datentyp '${t}' für '#${v.name}' ist nicht bekannt.`,
+        1
+      );
+    }
+  }
+
+  _resolveUdtField(udtName, fieldName, line) {
+    const fields = this.udts[udtName];
+    if (!Array.isArray(fields)) {
+      throw new SclError(`Zeile ${line}: Der Datentyp "${udtName}" ist nicht bekannt.`, line);
+    }
+    const found = fields.find((f) => f.name.toLowerCase() === fieldName.toLowerCase());
+    if (!found) {
+      throw new SclError(
+        `Zeile ${line}: Der Datentyp "${udtName}" hat kein Feld '${fieldName}'.`,
+        line
+      );
+    }
+    return found;
   }
 
   _validateProgram(stmts) {
@@ -188,6 +280,7 @@ export class SclPlc {
                 stmt.line
               );
             }
+            let baseType = def.type;
             targetLabel = `#${stmt.target}`;
             if (stmt.index) {
               const arrInfo = parseArrayType(def.type);
@@ -202,14 +295,29 @@ export class SclPlc {
                   stmt.line
                 );
               }
-              targetType = arrInfo.elemType;
+              baseType = arrInfo.elemType;
+              targetLabel = `#${stmt.target}[...]`;
+            }
+
+            if (stmt.member) {
+              const udtName = parseUdtType(baseType);
+              if (!udtName) {
+                throw new SclError(
+                  `Zeile ${stmt.line}: '${targetLabel}' ist keine Struktur (kein PLC-Datentyp) und hat kein Feld '.${stmt.member}'.`,
+                  stmt.line
+                );
+              }
+              const fieldDef = this._resolveUdtField(udtName, stmt.member, stmt.line);
+              targetType = fieldDef.type;
+              targetLabel = `${targetLabel}.${fieldDef.name}`;
             } else {
-              targetType = def.type;
+              targetType = baseType;
             }
           }
 
           const rhsType = this._validateExpr(stmt.value);
 
+          // Int-Literal-Grenzen (-32768..32767) statisch prüfen
           if (targetType === 'Int') {
             const constInt = getConstantInt(stmt.value);
             if (constInt !== null && (constInt < -32768 || constInt > 32767)) {
@@ -234,47 +342,105 @@ export class SclPlc {
 
         case 'If':
           for (const br of stmt.branches || []) {
-            this._validateExpr(br.test);
+            this._requireBoolCondition(br.test, br.line || stmt.line, 'IF');
             this._validateProgram(br.body);
           }
           if (stmt.elseBody) this._validateProgram(stmt.elseBody);
           break;
 
-        case 'Case':
-          this._validateExpr(stmt.expr);
+        case 'Case': {
+          const caseType = this._validateExpr(stmt.expr);
+          if (caseType && caseType !== 'Int' && caseType !== 'DInt') {
+            throw new SclError(
+              `Zeile ${stmt.line}: CASE braucht eine ganze Zahl (Int/DInt), hier steht aber ein Wert vom Typ ${caseType}.`,
+              stmt.line
+            );
+          }
           for (const c of stmt.cases || []) {
             this._validateProgram(c.body);
           }
           if (stmt.elseBody) this._validateProgram(stmt.elseBody);
           break;
+        }
 
-        case 'For':
-          this._requireVar(stmt.variable, stmt.line);
+        case 'For': {
+          const forDef = this._requireVar(stmt.variable, stmt.line);
+          if (forDef.section === 'Constant') {
+            throw new SclError(
+              `Zeile ${stmt.line}: Die Konstante '#${stmt.variable}' kann keine Zählvariable sein. Nimm eine Temp-Variable wie #tempI.`,
+              stmt.line
+            );
+          }
+          if (forDef.type !== 'Int' && forDef.type !== 'DInt') {
+            throw new SclError(
+              `Zeile ${stmt.line}: Die Zählvariable '#${stmt.variable}' muss vom Typ Int oder DInt sein (ist ${forDef.type}).`,
+              stmt.line
+            );
+          }
           this._validateExpr(stmt.from);
           this._validateExpr(stmt.to);
           if (stmt.by) this._validateExpr(stmt.by);
           this._validateProgram(stmt.body);
           break;
+        }
 
         case 'While':
-          this._validateExpr(stmt.test);
+          this._requireBoolCondition(stmt.test, stmt.line, 'WHILE');
           this._validateProgram(stmt.body);
           break;
 
         case 'Repeat':
           this._validateProgram(stmt.body);
-          this._validateExpr(stmt.test);
+          this._requireBoolCondition(stmt.test, stmt.line, 'UNTIL');
           break;
       }
     }
   }
 
+  // Bedingungen müssen Bool liefern (im TIA Portal ist IF #zahl THEN ein Übersetzungsfehler)
+  _requireBoolCondition(node, line, where) {
+    const t = this._validateExpr(node);
+    if (t && t !== 'Bool') {
+      throw new SclError(
+        `Zeile ${(node && node.line) || line}: Die ${where}-Bedingung muss TRUE oder FALSE liefern, hier steht aber ein Wert vom Typ ${t}. Vergleiche z. B. mit '> 0'.`,
+        (node && node.line) || line
+      );
+    }
+  }
+
   _checkTypeCompatibility(targetLabel, targetType, rhsType, line, rhsNode = null) {
     if (!targetType || !rhsType) return;
+
+    const targetUdt = parseUdtType(targetType);
+    const rhsUdt = parseUdtType(rhsType);
+
     // Wie im TIA Portal: die typlosen Konstanten 1 und 0 sind für Bool erlaubt (1 = TRUE, 0 = FALSE).
     if (targetType === 'Bool' && isBoolIntLiteral(rhsNode)) return;
+
+    if (targetUdt || rhsUdt) {
+      if (targetUdt && rhsUdt) {
+        if (targetUdt === rhsUdt) return;
+        throw new SclError(
+          `Zeile ${line}: '${targetLabel}' ist vom Datentyp "${targetUdt}", aber der Ausdruck rechts ist vom Datentyp "${rhsUdt}". Strukturen können nur bei gleichem Datentyp zugewiesen werden.`,
+          line
+        );
+      }
+      if (targetUdt && !rhsUdt) {
+        throw new SclError(
+          `Zeile ${line}: '${targetLabel}' ist eine Struktur vom Typ "${targetUdt}" und kann keinen einfachen Wert (${rhsType}) direkt aufnehmen.`,
+          line
+        );
+      }
+      throw new SclError(
+        `Zeile ${line}: '${targetLabel}' ist vom Typ ${targetType}, der Ausdruck rechts ist aber eine Struktur vom Typ "${rhsUdt}". Greife mit '.' auf ein einzelnes Feld zu.`,
+        line
+      );
+    }
+
     if (!SCALAR_TYPES.has(targetType) || !SCALAR_TYPES.has(rhsType)) return;
     if (targetType === rhsType) return;
+
+    // Bool akzeptiert 0 und 1 als Literal (wie im TIA Portal)
 
     if (targetType === 'Bool') {
       throw new SclError(
@@ -479,7 +645,8 @@ export class SclPlc {
 
       case 'VarRef': {
         const def = this._requireVar(node.name, node.line);
-        return SCALAR_TYPES.has(def.type) ? def.type : null;
+        if (SCALAR_TYPES.has(def.type) || parseUdtType(def.type)) return def.type;
+        return null;
       }
 
       case 'ArrayRef': {
@@ -496,7 +663,35 @@ export class SclPlc {
             node.line
           );
         }
-        return SCALAR_TYPES.has(arrInfo.elemType) ? arrInfo.elemType : null;
+        if (SCALAR_TYPES.has(arrInfo.elemType) || parseUdtType(arrInfo.elemType)) {
+          return arrInfo.elemType;
+        }
+        return null;
+      }
+
+      case 'ArrayMemberRef': {
+        const def = this._requireVar(node.name, node.line);
+        const arrInfo = parseArrayType(def.type);
+        if (!arrInfo) {
+          throw new SclError(`Zeile ${node.line}: '#${node.name}' ist kein Array.`, node.line);
+        }
+        this._validateExpr(node.index);
+        const idx = getConstantInt(node.index);
+        if (idx !== null && (idx < arrInfo.low || idx > arrInfo.high)) {
+          throw new SclError(
+            `Zeile ${node.line}: Array-Index ${idx} liegt außerhalb von [${arrInfo.low}..${arrInfo.high}].`,
+            node.line
+          );
+        }
+        const udtName = parseUdtType(arrInfo.elemType);
+        if (!udtName) {
+          throw new SclError(
+            `Zeile ${node.line}: '#${node.name}[...]' ist keine Struktur (kein PLC-Datentyp) und hat kein Feld '.${node.member}'.`,
+            node.line
+          );
+        }
+        const fieldDef = this._resolveUdtField(udtName, node.member, node.line);
+        return SCALAR_TYPES.has(fieldDef.type) ? fieldDef.type : null;
       }
 
       case 'MemberRef': {
@@ -525,8 +720,13 @@ export class SclPlc {
           }
           return SCALAR_TYPES.has(target.type) ? target.type : null;
         }
+        const udtName = parseUdtType(def.type);
+        if (udtName) {
+          const fieldDef = this._resolveUdtField(udtName, node.member, node.line);
+          return SCALAR_TYPES.has(fieldDef.type) ? fieldDef.type : null;
+        }
         throw new SclError(
-          `Zeile ${node.line}: '#${node.name}' ist kein Baustein und hat keinen Ausgang namens '.${node.member}'.`,
+          `Zeile ${node.line}: '#${node.name}' ist kein Baustein und keine Struktur und hat kein Feld '.${node.member}'.`,
           node.line
         );
       }
@@ -602,11 +802,11 @@ export class SclPlc {
   reset() {
     this.memory = {};
     for (const v of this.varDefs) {
-      this.memory[v.name] = defaultValueFor(v.type, v.startValue, this.blocks);
+      this.memory[v.name] = defaultValueFor(v.type, v.startValue, this.blocks, this.udts);
     }
     this.globalMemory = {};
     for (const g of this.globalDefs) {
-      this.globalMemory[g.name] = defaultValueFor(g.type, g.startValue, this.blocks);
+      this.globalMemory[g.name] = defaultValueFor(g.type, g.startValue, this.blocks, this.udts);
     }
     this.cycleCount = 0;
   }
@@ -650,7 +850,7 @@ export class SclPlc {
   step(cycleMs = 10) {
     for (const v of this.varDefs) {
       if (v.section === 'Temp') {
-        this.memory[v.name] = defaultValueFor(v.type, v.startValue, this.blocks);
+        this.memory[v.name] = defaultValueFor(v.type, v.startValue, this.blocks, this.udts);
       }
     }
 
@@ -699,7 +899,21 @@ export class SclPlc {
               stmt.line
             );
           }
-          arr.items[idx - arr.low] = this._coerce(evaluated.value, arr.elemType, stmt.line);
+          if (stmt.member) {
+            const structObj = arr.items[idx - arr.low];
+            const fieldDef = this._resolveUdtField(structObj.__udt, stmt.member, stmt.line);
+            structObj.fields[fieldDef.name] = this._coerce(evaluated.value, fieldDef.type, stmt.line);
+          } else if (evaluated.value && evaluated.value.__udt) {
+            arr.items[idx - arr.low] = cloneUdtInstance(evaluated.value);
+          } else {
+            arr.items[idx - arr.low] = this._coerce(evaluated.value, arr.elemType, stmt.line);
+          }
+        } else if (stmt.member) {
+          const structObj = this.memory[stmt.target];
+          const fieldDef = this._resolveUdtField(structObj.__udt, stmt.member, stmt.line);
+          structObj.fields[fieldDef.name] = this._coerce(evaluated.value, fieldDef.type, stmt.line);
+        } else if (evaluated.value && evaluated.value.__udt) {
+          this.memory[stmt.target] = cloneUdtInstance(evaluated.value);
         } else {
           this.memory[stmt.target] = this._coerce(evaluated.value, def.type, stmt.line);
         }
@@ -808,7 +1022,7 @@ export class SclPlc {
     }
     const blockDef = this.blocks[stmt.name];
     if (blockDef && blockDef.kind === 'FC') {
-      const fcPlc = new SclPlc(blockDef.vars, blockDef.code, this.blocks, this.globalDefs);
+      const fcPlc = new SclPlc(blockDef.vars, blockDef.code, this.blocks, this.globalDefs, this.udts);
       this._invokeCustomPlc(fcPlc, stmt.args, stmt.line);
       return;
     }
@@ -1021,7 +1235,7 @@ export class SclPlc {
       }
       case 'REAL_TO_INT': {
         const a = getArg(['IN'], 0);
-        return { value: Math.round(Number(a.value)), dataType: 'Int' };
+        return { value: roundHalfEven(Number(a.value)), dataType: 'Int' };
       }
       case 'ABS': {
         const a = getArg(['IN'], 0);
@@ -1099,9 +1313,28 @@ export class SclPlc {
         return { value: arr.items[idx - arr.low], dataType: arr.elemType };
       }
 
+      case 'ArrayMemberRef': {
+        this._requireVar(node.name, node.line);
+        const arr = this.memory[node.name];
+        const idx = Math.trunc(this._eval(node.index).value);
+        if (idx < arr.low || idx > arr.high) {
+          throw new SclError(
+            `Zeile ${node.line}: Array-Index ${idx} liegt außerhalb von [${arr.low}..${arr.high}].`,
+            node.line
+          );
+        }
+        const structObj = arr.items[idx - arr.low];
+        const fieldDef = this._resolveUdtField(structObj.__udt, node.member, node.line);
+        return { value: structObj.fields[fieldDef.name], dataType: fieldDef.type };
+      }
+
       case 'MemberRef': {
         this._requireVar(node.name, node.line);
         const inst = this.memory[node.name];
+        if (inst && inst.__udt) {
+          const fieldDef = this._resolveUdtField(inst.__udt, node.member, node.line);
+          return { value: inst.fields[fieldDef.name], dataType: fieldDef.type };
+        }
         if (inst && inst.__customFb) {
           const target = inst.plc.varDefs.find(
             (v) => v.name.toLowerCase() === node.member.toLowerCase()

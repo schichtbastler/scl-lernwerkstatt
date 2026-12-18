@@ -58,7 +58,7 @@ END_IF;
         { section: 'Output', name: 'pumpe', type: 'Bool', ui: 'motor' }
       ],
       starterCode: `#tank := #fuellstand;\nIF #fuellstand <= #MIN_STAND THEN\n  #statPumpe := TRUE;\n// Ergänze hier ELSIF für MAX_STAND\n\nEND_IF;\n#pumpe := #statPumpe;`,
-      hint1: 'Füge ein ELSIF #fuellstand >= #MAX_STAND THEN ein und setze #statPumpe auf FALSE.',
+      hint1: 'Füge ein ELSIF #fuellstand >= #MAX_STAND THEN ein und setze #statPumpe auf FALSE. Nimm >= und nicht nur =, sonst schaltet die Pumpe nur bei genau 80 ab – bei 81 oder 85 liefe sie weiter.',
       hint2: 'ELSIF #fuellstand >= #MAX_STAND THEN\n  #statPumpe := FALSE;',
       solution: `#tank := #fuellstand;\n// Zweipunkt-Regelung ohne Flattern\nIF #fuellstand <= #MIN_STAND THEN\n  #statPumpe := TRUE;\nELSIF #fuellstand >= #MAX_STAND THEN\n  #statPumpe := FALSE;\nEND_IF;\n#pumpe := #statPumpe;`,
       praise: 'Klasse! Im Bereich 21–79 % passiert nichts im IF – genau so baut man eine saubere Hysterese.',
@@ -90,9 +90,9 @@ END_IF;
         { section: 'Output', name: 'lampeRot', type: 'Bool', ui: 'lamp-red' }
       ],
       starterCode: ``,
-      hint1: 'Da Temp-Variablen zu Zyklusbeginn automatisch FALSE sind, reicht es, im passenden IF/ELSIF/ELSE-Zweig die richtige #temp...-Variable auf TRUE zu setzen und am Ende die Ausgänge zuzuweisen.',
-      hint2: 'IF #temperatur >= #ALARM_TEMP THEN\n  #tempRot := TRUE;\nELSIF #temperatur >= #WARN_TEMP THEN\n  #tempGelb := TRUE;\nELSE\n  #tempGruen := TRUE;\nEND_IF;\n#lampeGruen := #tempGruen;\n#lampeGelb := #tempGelb;\n#lampeRot := #tempRot;',
-      solution: `// Höchsten Grenzwert zuerst prüfen\nIF #temperatur >= #ALARM_TEMP THEN\n  #tempRot := TRUE;\nELSIF #temperatur >= #WARN_TEMP THEN\n  #tempGelb := TRUE;\nELSE\n  #tempGruen := TRUE;\nEND_IF;\n// Ausgänge einmal am Ende zuweisen\n#lampeGruen := #tempGruen;\n#lampeGelb := #tempGelb;\n#lampeRot := #tempRot;`,
+      hint1: 'Setze zuerst alle drei #temp...-Variablen auf FALSE (Temp-Variablen immer vor dem Lesen vorbelegen – so verlangt es der Siemens-Styleguide). Dann setzt du im passenden IF/ELSIF/ELSE-Zweig nur die richtige auf TRUE und weist am Ende die Ausgänge zu.',
+      hint2: '#tempGruen := FALSE;\n#tempGelb := FALSE;\n#tempRot := FALSE;\nIF #temperatur >= #ALARM_TEMP THEN\n  #tempRot := TRUE;\nELSIF #temperatur >= #WARN_TEMP THEN\n  #tempGelb := TRUE;\nELSE\n  #tempGruen := TRUE;\nEND_IF;\n#lampeGruen := #tempGruen;\n#lampeGelb := #tempGelb;\n#lampeRot := #tempRot;',
+      solution: `// Temp-Variablen vorbelegen\n#tempGruen := FALSE;\n#tempGelb := FALSE;\n#tempRot := FALSE;\n// Höchsten Grenzwert zuerst prüfen\nIF #temperatur >= #ALARM_TEMP THEN\n  #tempRot := TRUE;\nELSIF #temperatur >= #WARN_TEMP THEN\n  #tempGelb := TRUE;\nELSE\n  #tempGruen := TRUE;\nEND_IF;\n// Ausgänge einmal am Ende zuweisen\n#lampeGruen := #tempGruen;\n#lampeGelb := #tempGelb;\n#lampeRot := #tempRot;`,
       praise: 'Hervorragend! Mit Temp-Variablen als Zwischenspeicher vergisst du nie das Rücksetzen und vermeidest Mehrfachzuweisungen.',
       tests: [
         { desc: '30 °C → nur Grün', steps: [{ inputs: { temperatur: 30 }, cycles: 1, expect: { lampeGruen: true, lampeGelb: false, lampeRot: false } }] },

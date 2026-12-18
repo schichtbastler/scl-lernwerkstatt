@@ -200,6 +200,7 @@ export function openFeedbackDialog({ location = '', bereich = 'Allgemein', getTe
     });
   };
 
+  dlg.addEventListener('close', () => { if (dlg.isConnected) dlg.remove(); });
   if (typeof dlg.showModal === 'function') dlg.showModal();
   $('#fbKurz').focus();
 }

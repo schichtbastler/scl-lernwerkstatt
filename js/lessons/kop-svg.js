@@ -188,9 +188,11 @@ export function renderKopSvg(type, labels = {}) {
 // Ein zentraler Klick-Handler für alle Umschalter (auch für später eingefügte Bilder)
 if (typeof document !== 'undefined' && !globalThis.__netviewHandler) {
   globalThis.__netviewHandler = true;
+  // Gewählte Ansicht im Speicher halten (kein localStorage-Zugriff bei jeder DOM-Änderung)
+  let currentView = readPref();
   const applyView = (view) => {
-    document.querySelectorAll('.netview').forEach((nv) => {
-      if (nv.dataset.view === view) return;
+    // Nur Bilder anfassen, die noch nicht die gewünschte Ansicht zeigen
+    document.querySelectorAll(`.netview:not([data-view="${view}"])`).forEach((nv) => {
       nv.dataset.view = view;
       const toggle = nv.querySelector('.netview-toggle');
       if (toggle) toggle.setAttribute('aria-checked', view === 'fup' ? 'true' : 'false');
@@ -200,15 +202,26 @@ if (typeof document !== 'undefined' && !globalThis.__netviewHandler) {
     const toggle = e.target && e.target.closest ? e.target.closest('.netview-toggle') : null;
     if (!toggle) return;
     // Schalter steht auf FUP (aria-checked=true) → auf KOP umschalten und umgekehrt
-    const view = toggle.getAttribute('aria-checked') === 'true' ? 'kop' : 'fup';
-    try { localStorage.setItem(PREF_KEY, view); } catch (_) { /* ignorieren */ }
-    applyView(view);
+    currentView = toggle.getAttribute('aria-checked') === 'true' ? 'kop' : 'fup';
+    try { localStorage.setItem(PREF_KEY, currentView); } catch (_) { /* ignorieren */ }
+    applyView(currentView);
   });
-  // Lektionstexte werden beim Laden einmal erzeugt – neu eingefügte Bilder
-  // deshalb beim Anzeigen auf die zuletzt gewählte Darstellung bringen.
+  // Lektionstexte werden beim Laden einmal erzeugt – neu eingefügte Bilder auf die
+  // gewählte Ansicht bringen. Höchstens einmal pro Bildaufbau und nur, wenn wirklich
+  // ein Schaltbild eingefügt wurde (Editor-Tastendrücke und SPS-Zyklen lösen nichts aus).
   if (typeof MutationObserver !== 'undefined') {
+    let scheduled = false;
+    const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+    const hasNetview = (node) =>
+      node.nodeType === 1 && (node.classList.contains('netview') || (node.firstElementChild && node.querySelector('.netview')));
     const start = () => {
-      new MutationObserver(() => applyView(readPref())).observe(document.body, { childList: true, subtree: true });
+      new MutationObserver((records) => {
+        if (scheduled) return;
+        const found = records.some((r) => Array.prototype.some.call(r.addedNodes, hasNetview));
+        if (!found) return;
+        scheduled = true;
+        schedule(() => { scheduled = false; applyView(currentView); });
+      }).observe(document.body, { childList: true, subtree: true });
     };
     if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
   }

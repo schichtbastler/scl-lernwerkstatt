@@ -45,30 +45,43 @@ function escapeHtml(str) {
   return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+// Ein Durchlauf über den ganzen Text: jedes Zeichen gehört genau zu einem Token.
+// So werden Kommentare, globale Namen in "…" und Zeitwerte nie doppelt eingefärbt.
+const HL_TOKEN = /(\(\*[\s\S]*?(?:\*\)|$))|(\/\/[^\n]*)|("[^"\n]*"?)|(#[a-zA-Z_][a-zA-Z0-9_]*)|(:=|=>|<>|<=|>=)|(\bT#[0-9a-zA-Z._]+|\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z0-9_]*\b)/gi;
+const KW_SINGLE = new RegExp(`^(?:${KW_REGEX.source.replace(/^\\b\(|\)\\b$/g, '')})$`, 'i');
+
 function highlightScl(code) {
-  return code.split('\n').map((line) => {
-    const comIdx = line.indexOf('//');
-    const codePart = comIdx >= 0 ? line.slice(0, comIdx) : line;
-    const comPart = comIdx >= 0 ? line.slice(comIdx) : '';
-
-    // REGION-Zeile: nur REGION als Schlüsselwort färben, Regionsname bleibt normaler Text
-    const regionMatch = /^(\s*)(REGION)(\b.*)$/i.exec(codePart);
-    if (regionMatch) {
-      let html = `${escapeHtml(regionMatch[1])}<span class="tok-kw">${escapeHtml(regionMatch[2])}</span>${escapeHtml(regionMatch[3])}`;
-      if (comPart) html += `<span class="tok-com">${escapeHtml(comPart)}</span>`;
-      return html || ' ';
+  const src = String(code || '');
+  let html = '';
+  let last = 0;
+  let regionName = false; // Text nach REGION bis Zeilenende ist der Regionsname
+  HL_TOKEN.lastIndex = 0;
+  let m;
+  while ((m = HL_TOKEN.exec(src)) !== null) {
+    if (m.index > last) {
+      const gap = src.slice(last, m.index);
+      if (gap.includes('\n')) regionName = false;
+      html += escapeHtml(gap);
     }
-
-    let html = escapeHtml(codePart)
-      .replace(/("[^"\n]+")/g, '<span class="tok-var">$1</span>')
-      .replace(/(#[a-zA-Z_][a-zA-Z0-9_]*)/g, '<span class="tok-var">$1</span>')
-      .replace(/(:=|=>|&lt;&gt;|&lt;=|&gt;=)/g, '<span class="tok-op">$1</span>')
-      .replace(/\b(T#[0-9a-zA-Z.]+|\d+(?:\.\d+)?)\b/gi, '<span class="tok-num">$1</span>')
-      .replace(KW_REGEX, '<span class="tok-kw">$1</span>');
-
-    if (comPart) html += `<span class="tok-com">${escapeHtml(comPart)}</span>`;
-    return html || ' ';
-  }).join('\n');
+    const tok = m[0];
+    last = m.index + tok.length;
+    if (regionName && !m[1] && !m[2]) {
+      html += escapeHtml(tok);
+      continue;
+    }
+    if (m[1] || m[2]) html += `<span class="tok-com">${escapeHtml(tok)}</span>`;
+    else if (m[3] || m[4]) html += `<span class="tok-var">${escapeHtml(tok)}</span>`;
+    else if (m[5]) html += `<span class="tok-op">${escapeHtml(tok)}</span>`;
+    else if (m[6]) html += `<span class="tok-num">${escapeHtml(tok)}</span>`;
+    else if (m[7] && KW_SINGLE.test(tok)) {
+      html += `<span class="tok-kw">${escapeHtml(tok)}</span>`;
+      if (/^REGION$/i.test(tok)) regionName = true;
+    } else html += escapeHtml(tok);
+    if (tok.includes('\n')) regionName = false;
+  }
+  html += escapeHtml(src.slice(last));
+  // Leere Zeilen brauchen ein Zeichen, damit die Überlagerung die Zeilenhöhe behält
+  return html.split('\n').map((l) => l || ' ').join('\n');
 }
 
 function isInsideComment(text, pos) {
@@ -158,6 +171,7 @@ export function getCompletions(text, cursorPos, ctx = {}) {
   const vars = Array.isArray(ctx.vars) ? ctx.vars : [];
   const globals = Array.isArray(ctx.globals) ? ctx.globals : [];
   const blocks = ctx.blocks && typeof ctx.blocks === 'object' ? ctx.blocks : {};
+  const udts = ctx.udts && typeof ctx.udts === 'object' ? ctx.udts : {};
 
   // 1. Parameter-Schablone direkt nach #instName( oder "BlockName"(
   const localCallMatch = /#([a-zA-Z_][a-zA-Z0-9_]*)\(\s*$/.exec(lineBefore);
@@ -221,12 +235,28 @@ export function getCompletions(text, cursorPos, ctx = {}) {
   }
 
   // 2. Member-Vorschläge nach #instName.
-  const memberMatch = /#([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z0-9_]*)$/.exec(lineBefore);
+  // Auch #statMotoren[#tempI].feld (Array aus PLC-Datentypen)
+  const memberMatch = /#([a-zA-Z_][a-zA-Z0-9_]*)(\[[^\]\n]*\])?\.([a-zA-Z0-9_]*)$/.exec(lineBefore);
   if (memberMatch) {
     const instName = memberMatch[1];
-    const prefix = memberMatch[2];
+    const indexed = Boolean(memberMatch[2]);
+    const prefix = memberMatch[3];
     const v = vars.find((x) => x.name.toLowerCase() === instName.toLowerCase());
     if (!v) return [];
+    // PLC-Datentyp: "typMotor" oder Array[..] of "typMotor"
+    const udtMatch = indexed
+      ? /^Array\[[^\]]+\]\s+of\s+"([^"]+)"$/i.exec(String(v.type))
+      : /^"([^"]+)"$/.exec(String(v.type));
+    if (udtMatch && Array.isArray(udts[udtMatch[1]])) {
+      const udtName = udtMatch[1];
+      return rankFilter(udts[udtName], prefix, (f) => f.name).map((f) => ({
+        label: f.name,
+        detail: `Feld · ${f.type} ("${udtName}")`,
+        insert: f.name,
+        replaceFrom: pos - prefix.length
+      }));
+    }
+    if (indexed) return [];
     let members = [];
     if (STD_FB_MEMBERS[v.type]) {
       members = STD_FB_MEMBERS[v.type];

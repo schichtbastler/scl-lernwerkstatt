@@ -89,5 +89,5 @@ export function exportStateJson(state) {
   a.href = url;
   a.download = 'scl-lernwerkstatt-fortschritt.json';
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

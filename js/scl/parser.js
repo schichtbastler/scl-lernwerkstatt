@@ -3,6 +3,17 @@ import { tokenize, SclError } from './lexer.js';
 export function parseScl(source, declaredNames = new Set()) {
   const tokens = tokenize(source);
   let pos = 0;
+  let loopDepth = 0;
+
+  // SCL ist im TIA Portal nicht case-sensitiv: #statmotor meint #statMotor
+  const canonical = new Map();
+  for (const n of declaredNames) canonical.set(String(n).toLowerCase(), n);
+  for (const tok of tokens) {
+    if (tok.type === 'VAR' && !declaredNames.has(tok.value)) {
+      const c = canonical.get(String(tok.value).toLowerCase());
+      if (c) tok.value = c;
+    }
+  }
 
   const peek = (offset = 0) => tokens[pos + offset] || tokens[tokens.length - 1];
   const next = () => tokens[pos++];
@@ -32,6 +43,16 @@ export function parseScl(source, declaredNames = new Set()) {
       hint || `Zeile ${t.line}: Hier wird das Schlüsselwort '${kw}' erwartet.`,
       t.line
     );
+  }
+
+  function rejectAssignInCondition(context) {
+    const t = peek();
+    if (t.type === 'OP' && t.value === ':=') {
+      throw new SclError(
+        `Zeile ${t.line}: In der ${context}-Bedingung wird verglichen, nicht zugewiesen. Schreibe '=' (oder z. B. '>=') statt ':='.`,
+        t.line
+      );
+    }
   }
 
   function parseProgram() {
@@ -129,6 +150,12 @@ export function parseScl(source, declaredNames = new Set()) {
     if (t.type === 'KW' && t.value === 'WHILE') return parseWhile();
     if (t.type === 'KW' && t.value === 'REPEAT') return parseRepeat();
     if (t.type === 'KW' && t.value === 'EXIT') {
+      if (loopDepth === 0) {
+        throw new SclError(
+          `Zeile ${t.line}: EXIT ist nur innerhalb einer FOR-, WHILE- oder REPEAT-Schleife erlaubt.`,
+          t.line
+        );
+      }
       next();
       expectSemicolon(t.line);
       return { type: 'Exit', line: t.line };
@@ -211,6 +238,7 @@ export function parseScl(source, declaredNames = new Set()) {
   function parseVarStatement() {
     const varTok = next();
     let indexExpr = null;
+    let memberName = null;
 
     if (match('SYM', '(')) {
       const args = parseCallArgs();
@@ -225,6 +253,14 @@ export function parseScl(source, declaredNames = new Set()) {
       }
     }
 
+    if (match('SYM', '.')) {
+      const prop = next();
+      if (prop.type !== 'IDENT' && prop.type !== 'KW') {
+        throw new SclError(`Zeile ${prop.line}: Nach '.' wird ein Feldname erwartet.`, prop.line);
+      }
+      memberName = prop.value;
+    }
+
     const op = peek();
     if (op.type === 'SYM' && op.value === '=') {
       throw new SclError(
@@ -233,15 +269,18 @@ export function parseScl(source, declaredNames = new Set()) {
       );
     }
     if (!match('OP', ':=')) {
+      const suffix = memberName ? '.' + memberName : '';
       throw new SclError(
-        `Zeile ${op.line}: Nach '#${varTok.value}' wird ':=' für eine Zuweisung erwartet.`,
+        `Zeile ${op.line}: Nach '#${varTok.value}${suffix}' wird ':=' für eine Zuweisung erwartet.`,
         op.line
       );
     }
 
     const value = parseExpr();
     expectSemicolon(value.line || varTok.line);
-    return { type: 'Assign', target: varTok.value, isGlobal: false, index: indexExpr, value, line: varTok.line };
+    const stmt = { type: 'Assign', target: varTok.value, isGlobal: false, index: indexExpr, value, line: varTok.line };
+    if (memberName !== null) stmt.member = memberName;
+    return stmt;
   }
 
   function parseBlock(stopKeywords) {
@@ -258,6 +297,7 @@ export function parseScl(source, declaredNames = new Set()) {
     const start = next();
     const branches = [];
     const test = parseExpr();
+    rejectAssignInCondition('IF');
     expectKw('THEN', `Zeile ${start.line}: Nach der IF-Bedingung fehlt das Wort 'THEN'.`);
     const body = parseBlock(['ELSIF', 'ELSE', 'END_IF', 'END_REGION']);
     branches.push({ test, body, line: start.line });
@@ -265,6 +305,7 @@ export function parseScl(source, declaredNames = new Set()) {
     while (match('KW', 'ELSIF')) {
       const eLine = tokens[pos - 1].line;
       const eTest = parseExpr();
+      rejectAssignInCondition('ELSIF');
       expectKw('THEN', `Zeile ${eLine}: Nach der ELSIF-Bedingung fehlt das Wort 'THEN'.`);
       const eBody = parseBlock(['ELSIF', 'ELSE', 'END_IF', 'END_REGION']);
       branches.push({ test: eTest, body: eBody, line: eLine });
@@ -296,6 +337,12 @@ export function parseScl(source, declaredNames = new Set()) {
         const low = parseSignedInt();
         if (match('OP', '..')) {
           const high = parseSignedInt();
+          if (high < low) {
+            throw new SclError(
+              `Zeile ${tokens[pos - 1].line}: Im CASE-Bereich ${low}..${high} muss die kleinere Zahl zuerst stehen (${high}..${low}).`,
+              tokens[pos - 1].line
+            );
+          }
           labels.push({ kind: 'range', low, high });
         } else {
           labels.push({ kind: 'single', value: low });
@@ -362,7 +409,9 @@ export function parseScl(source, declaredNames = new Set()) {
     let by = null;
     if (match('KW', 'BY')) by = parseExpr();
     expectKw('DO', `Zeile ${start.line}: Nach dem FOR-Kopf fehlt 'DO'.`);
+    loopDepth++;
     const body = parseBlock(['END_FOR', 'END_REGION']);
+    loopDepth--;
     const endTok = expectKw('END_FOR', `Zeile ${start.line}: Die FOR-Schleife muss mit 'END_FOR;' enden.`);
     expectSemicolon(endTok.line);
     return { type: 'For', variable: varTok.value, from, to, by, body, line: start.line };
@@ -371,8 +420,11 @@ export function parseScl(source, declaredNames = new Set()) {
   function parseWhile() {
     const start = next();
     const test = parseExpr();
+    rejectAssignInCondition('WHILE');
     expectKw('DO', `Zeile ${start.line}: Nach der WHILE-Bedingung fehlt 'DO'.`);
+    loopDepth++;
     const body = parseBlock(['END_WHILE', 'END_REGION']);
+    loopDepth--;
     const endTok = expectKw('END_WHILE', `Zeile ${start.line}: Die WHILE-Schleife muss mit 'END_WHILE;' enden.`);
     expectSemicolon(endTok.line);
     return { type: 'While', test, body, line: start.line };
@@ -380,9 +432,12 @@ export function parseScl(source, declaredNames = new Set()) {
 
   function parseRepeat() {
     const start = next();
+    loopDepth++;
     const body = parseBlock(['UNTIL', 'END_REGION']);
+    loopDepth--;
     expectKw('UNTIL', `Zeile ${start.line}: In der REPEAT-Schleife fehlt 'UNTIL'.`);
     const test = parseExpr();
+    rejectAssignInCondition('UNTIL');
     const endTok = expectKw('END_REPEAT', `Zeile ${start.line}: Die REPEAT-Schleife muss mit 'END_REPEAT;' enden.`);
     expectSemicolon(endTok.line);
     return { type: 'Repeat', body, test, line: start.line };
@@ -417,12 +472,17 @@ export function parseScl(source, declaredNames = new Set()) {
   function parseCompare() {
     let left = parseAdd();
     const cmpOps = ['=', '<>', '<', '>', '<=', '>='];
-    while (
-      (peek().type === 'SYM' || peek().type === 'OP') &&
-      cmpOps.includes(peek().value)
-    ) {
+    const isCmp = () => (peek().type === 'SYM' || peek().type === 'OP') && cmpOps.includes(peek().value);
+    if (isCmp()) {
       const op = next().value;
       left = { type: 'Binary', op, left, right: parseAdd(), line: left.line };
+      // Wie im TIA Portal: 10 < #x < 20 ist nicht erlaubt
+      if (isCmp()) {
+        throw new SclError(
+          `Zeile ${peek().line}: Zwei Vergleiche hintereinander sind nicht erlaubt. Schreibe z. B. (#x > 10) AND (#x < 20).`,
+          peek().line
+        );
+      }
     }
     return left;
   }
@@ -491,9 +551,20 @@ export function parseScl(source, declaredNames = new Set()) {
         if (!match('SYM', ']')) {
           throw new SclError(`Zeile ${t.line}: Hier fehlt die schließende Klammer ']'.`, t.line);
         }
-        node = { type: 'ArrayRef', name: t.value, index, line: t.line };
+        if (match('SYM', '.')) {
+          const prop = next();
+          if (prop.type !== 'IDENT' && prop.type !== 'KW') {
+            throw new SclError(`Zeile ${prop.line}: Nach '.' wird ein Feldname erwartet.`, prop.line);
+          }
+          node = { type: 'ArrayMemberRef', name: t.value, index, member: prop.value, line: t.line };
+        } else {
+          node = { type: 'ArrayRef', name: t.value, index, line: t.line };
+        }
       } else if (match('SYM', '.')) {
         const prop = next();
+        if (prop.type !== 'IDENT' && prop.type !== 'KW') {
+          throw new SclError(`Zeile ${prop.line}: Nach '.' wird ein Feldname erwartet.`, prop.line);
+        }
         node = { type: 'MemberRef', name: t.value, member: prop.value, line: t.line };
       }
       return node;

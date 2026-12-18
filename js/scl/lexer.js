@@ -19,26 +19,32 @@ const KEYWORDS = new Set([
 ]);
 
 export function parseTimeLiteral(text, line) {
-  const body = text.slice(2).toLowerCase();
+  // Unterstriche sind im TIA Portal als Trenner erlaubt: T#1m_30s
+  const body = text.slice(2).toLowerCase().replace(/_/g, '');
   const regex = /(\d+(?:\.\d+)?)(ms|s|m|h|d)/g;
+  const UNIT_ORDER = ['d', 'h', 'm', 's', 'ms'];
+  const FACTOR = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 };
   let match;
   let totalMs = 0;
   let matchedLen = 0;
+  let lastUnit = -1;
+  const invalid = (hint) => new SclError(
+    `Zeile ${line}: Die Zeitangabe '${text}' ist ungültig. ${hint}`,
+    line
+  );
   while ((match = regex.exec(body)) !== null) {
-    const val = parseFloat(match[1]);
-    const unit = match[2];
-    if (unit === 'ms') totalMs += val;
-    else if (unit === 's') totalMs += val * 1000;
-    else if (unit === 'm') totalMs += val * 60000;
-    else if (unit === 'h') totalMs += val * 3600000;
-    else if (unit === 'd') totalMs += val * 86400000;
+    if (match.index !== matchedLen) break;
+    const unitIdx = UNIT_ORDER.indexOf(match[2]);
+    // Einheiten nur von groß nach klein und jede höchstens einmal (T#1h30m, nicht T#30m1h oder T#1s2s)
+    if (unitIdx <= lastUnit) {
+      throw invalid('Einheiten von groß nach klein und jede nur einmal angeben, z. B. T#1m30s.');
+    }
+    lastUnit = unitIdx;
+    totalMs += parseFloat(match[1]) * FACTOR[match[2]];
     matchedLen += match[0].length;
   }
   if (matchedLen === 0 || matchedLen !== body.length) {
-    throw new SclError(
-      `Zeile ${line}: Die Zeitangabe '${text}' ist ungültig. Schreibe z. B. T#2s oder T#500ms.`,
-      line
-    );
+    throw invalid('Schreibe z. B. T#2s oder T#500ms.');
   }
   return Math.round(totalMs);
 }
@@ -70,10 +76,17 @@ export function tokenize(source) {
 
     // Blockkommentar (* ... *)
     if (ch === '(' && source[i + 1] === '*') {
+      const startLine = line;
       i += 2;
       while (i < len && !(source[i] === '*' && source[i + 1] === ')')) {
         if (source[i] === '\n') line++;
         i++;
+      }
+      if (i >= len) {
+        throw new SclError(
+          `Zeile ${startLine}: Der Kommentar '(*' wurde nicht mit '*)' geschlossen – der restliche Code würde sonst ignoriert.`,
+          startLine
+        );
       }
       i += 2;
       continue;
@@ -135,6 +148,13 @@ export function tokenize(source) {
       if (source[i] === '.' && source[i + 1] !== '.') {
         isReal = true;
         i++;
+        if (!/[0-9]/.test(source[i] || '')) {
+          const whole = source.slice(start, i - 1);
+          throw new SclError(
+            `Zeile ${line}: Nach dem Dezimalpunkt fehlt eine Ziffer. Schreibe ${whole}.0 statt ${whole}.`,
+            line
+          );
+        }
         while (i < len && /[0-9]/.test(source[i])) i++;
       }
       const raw = source.slice(start, i);

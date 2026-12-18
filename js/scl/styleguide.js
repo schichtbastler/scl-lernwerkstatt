@@ -101,7 +101,8 @@ export function checkStyleguide(varDefs, ast, blocks = {}) {
 
   const outputWrites = new Map();
 
-  function walk(stmts, inIf = false) {
+  // inIf: '' = bedingungslos, sonst 'eines IF' / 'eines CASE' / 'einer Schleife'
+  function walk(stmts, inIf = '') {
     for (const s of stmts) {
       if (s.type === 'Region') {
         // REGION ist reine Gliederung, keine Bedingung -> inIf unverändert weitergeben
@@ -119,7 +120,7 @@ export function checkStyleguide(varDefs, ast, blocks = {}) {
       } else if (s.type === 'FbCall') {
         if (inIf) {
           warnings.push(
-            `Zeile ${s.line} (Styleguide): Baustein '#${s.instance}' wird innerhalb eines IF aufgerufen. ` +
+            `Zeile ${s.line} (Styleguide): Baustein '#${s.instance}' wird innerhalb ${inIf} aufgerufen. ` +
               `Rufe Timer/Zähler/FBs immer bedingungslos auf und steuere sie über die Eingänge.`
           );
         }
@@ -127,24 +128,25 @@ export function checkStyleguide(varDefs, ast, blocks = {}) {
         const def = varMap.get(s.name);
         if (inIf && def && def.section === 'InstanceDB') {
           warnings.push(
-            `Zeile ${s.line} (Styleguide): Instanz-DB '${s.name}' wird innerhalb eines IF aufgerufen. ` +
+            `Zeile ${s.line} (Styleguide): Instanz-DB '${s.name}' wird innerhalb ${inIf} aufgerufen. ` +
               `Rufe FBs immer bedingungslos auf.`
           );
         }
       } else if (s.type === 'If') {
         for (const br of s.branches) {
           checkMagicNumbers(br.test);
-          walk(br.body, true);
+          walk(br.body, 'eines IF');
         }
-        if (s.elseBody) walk(s.elseBody, true);
+        if (s.elseBody) walk(s.elseBody, 'eines IF');
       } else if (s.type === 'Case') {
         if (!s.elseBody) {
           warnings.push(`Zeile ${s.line} (Styleguide): CASE-Anweisung hat keinen ELSE-Zweig für unerwartete Werte.`);
         }
-        for (const c of s.cases) walk(c.body, inIf);
-        if (s.elseBody) walk(s.elseBody, inIf);
+        // Timer in einem CASE-Schritt laufen nur in diesem Schritt – typischer Schrittketten-Fehler
+        for (const c of s.cases) walk(c.body, inIf || 'eines CASE');
+        if (s.elseBody) walk(s.elseBody, inIf || 'eines CASE');
       } else if (s.type === 'For' || s.type === 'While' || s.type === 'Repeat') {
-        walk(s.body, inIf);
+        walk(s.body, inIf || 'einer Schleife');
       }
     }
   }

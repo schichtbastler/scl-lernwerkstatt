@@ -15,6 +15,8 @@ import { lesson14 } from './lesson-14.js';
 import { lesson15 } from './lesson-15.js';
 import { lesson16 } from './lesson-16.js';
 import { lesson17 } from './lesson-17.js';
+import { lesson18 } from './lesson-18.js';
+import { lesson19 } from './lesson-19.js';
 import { KOMBI_A } from './kombi-a.js';
 import { KOMBI_B } from './kombi-b.js';
 
@@ -35,7 +37,9 @@ const ALL_LESSONS = [
   lesson14,
   lesson15,
   lesson16,
-  lesson17
+  lesson17,
+  lesson18,
+  lesson19
 ];
 
 for (const l of ALL_LESSONS) {

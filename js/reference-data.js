@@ -152,5 +152,19 @@ export const REFERENCE_ENTRIES = [
     desc: 'Speichert mehrere Werte desselben Datentyps unter einem Namen. Zugriff per eckiger Klammer [Index], auch mit einer Variable als Index.',
     kop: 'Genau wie Arrays in Datenbausteinen (DB) oder FB-Statics im TIA Portal.',
     ex: '#statMesswerte[0] := 15;\n#aktuell := #statMesswerte[#tempIndex];'
+  },
+  {
+    cmd: 'PLC-Datentyp (Struktur): "typMotor"',
+    cat: 'Schleifen & Daten',
+    desc: 'Bündelt zusammengehörige Werte unter einem eigenen Typ (Karteikarte mit Feldern). Zugriff auf ein Feld mit Punkt. Gleiche Typen lassen sich mit einer Zuweisung komplett kopieren. Auch als Array möglich: Array[0..2] of "typMotor".',
+    kop: 'Im TIA Portal unter „PLC-Datentypen“ anlegen. In KOP/FUP greifst du genauso mit #statMotor.laeuft auf ein Feld zu.',
+    ex: '#statMotor.laeuft := #freigabe;\n#statMotoren[#tempIndex].laeuft := #statMotor.laeuft;\n#statMotorB := #statMotor;',
+    // Nur für den automatischen Übersetzungstest des Beispiels
+    udts: { typMotor: [{ name: 'laeuft', type: 'Bool' }, { name: 'drehzahl', type: 'Int' }] },
+    vars: [
+      { section: 'Static', name: 'statMotor', type: '"typMotor"' },
+      { section: 'Static', name: 'statMotorB', type: '"typMotor"' },
+      { section: 'Static', name: 'statMotoren', type: 'Array[0..2] of "typMotor"' }
+    ]
   }
 ];
