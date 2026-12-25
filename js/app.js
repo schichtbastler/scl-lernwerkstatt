@@ -20,7 +20,7 @@ import {
   DEFAULT_PLAYGROUND_CODE
 } from './storage.js';
 
-const APP_VERSION = '33';
+const APP_VERSION = '34';
 const root = document.getElementById('appRoot');
 let state = loadState();
 if (!state.checklists) state.checklists = {};
@@ -297,7 +297,7 @@ function showHome() {
   root.innerHTML = `
     <section class="hero">
       <h1>Willkommen in der SCL Lernwerkstatt</h1>
-      <p>Lerne Siemens TIA Portal SCL Schritt für Schritt – von KOP direkt zu eigenem Code.</p>
+      <p>Lerne SCL für das TIA Portal Schritt für Schritt – von KOP und FUP zu eigenem Code. In ${LESSONS.length} Lektionen schreibst du echten SCL-Code, probierst ihn an einer simulierten SPS aus und lässt ihn automatisch prüfen.</p>
       <div><strong>Dein Fortschritt:</strong> ${doneTasks} von ${totalTasks} Programmieraufgaben gelöst (${pct} %)</div>
       <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
       <button class="btn-primary" id="btnContinue">${escapeHtml(resume.label)}</button>

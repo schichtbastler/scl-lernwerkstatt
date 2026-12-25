@@ -53,7 +53,7 @@ export const lesson08 = {
       hint1: 'Die Syntax ist genau wie bei TON: #instNachlauf(IN := #maschineEin, PT := T#3s);',
       hint2: '#instNachlauf(IN := #maschineEin, PT := T#3s);\n#luefter := #instNachlauf.Q;',
       solution: `// Ausschaltverzögerung für 3 Sekunden Nachlauf\n#instNachlauf(IN := #maschineEin, PT := T#3s);\n#luefter := #instNachlauf.Q;`,
-      praise: 'Super! Genau diese TOF-Nachlaufsteuerung brauchen wir später auch für das Förderband im Abschlussprojekt.',
+      praise: 'Super! Genau diese TOF-Nachlaufsteuerung brauchen wir später auch für das Förderband im Grundkurs-Projekt (L 12).',
       tests: [
         {
           desc: 'Sofort EIN, nach Abschalten 2 s noch EIN, nach 3 s AUS',

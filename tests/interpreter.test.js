@@ -1522,3 +1522,22 @@ test('Code-Review v33: Autovervollständigung kennt Felder von PLC-Datentypen', 
   const t = '#statMotoren[#tempI].te';
   assert.deepEqual(getCompletions(t, t.length, ctx).map((c) => c.label), ['temperatur']);
 });
+
+test('Beschreibungen (v34): Zahlen in README, Manifest und index.html passen zu den Lektionen, Versionen sind gleich', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (p) => readFile(new URL(`../${p}`, import.meta.url), 'utf8');
+  const tasks = LESSONS.reduce((n, l) => n + (l.tasks || []).length, 0);
+  for (const file of ['README.md', 'manifest.json', 'index.html']) {
+    const text = await read(file);
+    const lessonCounts = [...text.matchAll(/(\d+) Lektionen/g)].map((m) => Number(m[1]));
+    const taskCounts = [...text.matchAll(/(\d+) Aufgaben/g)].map((m) => Number(m[1]));
+    assert.ok(lessonCounts.length && taskCounts.length, `${file} nennt den Umfang`);
+    assert.ok(lessonCounts.every((n) => n === LESSONS.length), `${file}: Anzahl Lektionen veraltet`);
+    assert.ok(taskCounts.every((n) => n === tasks), `${file}: Anzahl Aufgaben veraltet`);
+  }
+  const readme = await read('README.md');
+  for (const l of LESSONS) assert.ok(readme.includes(`| ${l.id} | ${l.title} |`), `README: Lektion ${l.id} fehlt oder heißt anders`);
+  const app = /APP_VERSION = '(\d+)'/.exec(await read('js/app.js'))[1];
+  const cache = /lernwerkstatt-v(\d+)/.exec(await read('sw.js'))[1];
+  assert.equal(app, cache, 'APP_VERSION und CACHE_NAME müssen gleich sein');
+});

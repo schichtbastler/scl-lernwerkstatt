@@ -1,9 +1,9 @@
 export const lesson12 = {
   id: 12,
-  title: 'Abschlussprojekt: Förderband-Anlage',
+  title: 'Grundkurs-Projekt: Förderband-Anlage',
   shortDesc: 'Alles zusammen: Selbsthaltung, Teilezählung, Kiste-voll-Sperre und Band-Nachlauf.',
   theoryHtml: `
-    <p>Herzlichen Glückwunsch – du bist im <strong>Abschlussprojekt</strong> angekommen! Hier verbindest du alle Bausteine aus den Lektionen 1 bis 11 zu einer echten Verpackungsanlage:</p>
+    <p>Herzlichen Glückwunsch – du bist beim <strong>Projekt zum Abschluss des Grundkurses</strong> angekommen! Hier verbindest du alle Bausteine aus den Lektionen 1 bis 11 zu einer echten Verpackungsanlage:</p>
     <ul>
       <li><strong>1. Automatik-Freigabe:</strong> Selbsthaltung mit <code>#start</code> (Schließer), <code>#stopp</code> (Öffner) und Sperre, wenn die Kiste voll ist (<code>NOT #instZaehler.Q</code>).</li>
       <li><strong>2. Teilezählung:</strong> <code>#instZaehler</code> (CTU) zählt Teile an <code>#lichtschranke</code> bis <code>#KISTE_MAX</code> (in Aufgabe 2 sind es 3, in Aufgabe 3 dann 5 Stück). Mit <code>#quittieren</code> wird der Zähler genullt.</li>
@@ -77,7 +77,7 @@ export const lesson12 = {
     },
     {
       id: '12-3',
-      level: 'Abschlussprüfung (Komplette Anlage selbst programmieren)',
+      level: 'Grundkurs-Prüfung (Komplette Anlage selbst programmieren)',
       prompt: 'Schreibe die komplette Steuerung selbst! Bedingungen: 1) Teile an #lichtschranke zählen bis #KISTE_MAX (5), #quittieren setzt zurück. 2) Selbsthaltung mit #start, Öffner #stopp und Sperre bei voller Kiste. 3) #foerderband läuft 2 Sekunden (T#2s) nach. 4) Alle Ausgänge (#foerderband, #teileAnzahl, #lampeVoll) sauber einmal zuweisen.',
       vars: [
         { section: 'Input', name: 'start', type: 'Bool', ui: 'button' },
@@ -96,7 +96,7 @@ export const lesson12 = {
       hint1: 'Nutze exakt die 4 Blöcke aus Teilprojekt 2: 1. #instZaehler, 2. #statFreigabe, 3. #instNachlauf, 4. Ausgänge zuweisen.',
       hint2: '#instZaehler(CU := #lichtschranke, R := #quittieren, PV := #KISTE_MAX);\n#statFreigabe := (#start OR #statFreigabe) AND #stopp AND NOT #instZaehler.Q;\n#instNachlauf(IN := #statFreigabe, PT := T#2s);\n#foerderband := #instNachlauf.Q;\n#teileAnzahl := #instZaehler.CV;\n#lampeVoll := #instZaehler.Q;',
       solution: `// 1. Teilezähler (CTU) bis KISTE_MAX (5 Teile)\n#instZaehler(CU := #lichtschranke, R := #quittieren, PV := #KISTE_MAX);\n\n// 2. Automatik-Freigabe mit Selbsthaltung, Öffner-Stopp und Kiste-voll-Sperre\n#statFreigabe := (#start OR #statFreigabe) AND #stopp AND NOT #instZaehler.Q;\n\n// 3. Förderband-Nachlauf von 2 Sekunden (TOF)\n#instNachlauf(IN := #statFreigabe, PT := T#2s);\n\n// 4. Ausgänge einmalig am Bausteinende beschreiben\n#foerderband := #instNachlauf.Q;\n#teileAnzahl := #instZaehler.CV;\n#lampeVoll := #instZaehler.Q;`,
-      praise: 'HERZLICHEN GLÜCKWUNSCH! Du hast das Abschlussprojekt gemeistert und programmierst jetzt selbstständig sauberen Siemens-SCL-Code!',
+      praise: 'HERZLICHEN GLÜCKWUNSCH! Du hast den Grundkurs gemeistert und programmierst jetzt selbstständig sauberen SCL-Code! Weiter geht es mit eigenen Bausteinen (L 13).',
       tests: [
         {
           desc: 'Start → 5 Teile zählen → Kiste voll, Nachlauf 2 s, danach Band AUS, Quittieren → 0',

@@ -1,12 +1,19 @@
 {
   "name": "SCL Lernwerkstatt",
   "short_name": "SCL Werkstatt",
-  "description": "Interaktive Lern-App für Siemens TIA Portal SCL – von KOP zu SCL.",
+  "id": "./index.html",
+  "description": "SCL für das TIA Portal lernen: 19 Lektionen, 71 Aufgaben mit automatischer Prüfung, SPS-Simulation und .scl-Export. Läuft nach dem ersten Laden auch offline.",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#f4f6f9",
   "theme_color": "#006b76",
   "lang": "de",
+  "dir": "ltr",
+  "categories": [
+    "education",
+    "productivity"
+  ],
   "icons": [
     {
       "src": "./icons/icon-192.png",
@@ -37,6 +44,22 @@
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "./docs/screenshot-desktop.png",
+      "sizes": "1280x800",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Aufgabe mit Erklärung und SCL-Editor"
+    },
+    {
+      "src": "./docs/screenshot-handy.png",
+      "sizes": "390x844",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Startseite auf dem Handy"
     }
   ]
 }
